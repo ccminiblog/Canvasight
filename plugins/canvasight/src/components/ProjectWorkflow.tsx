@@ -4,9 +4,9 @@ import {
   parseFeatureDraft,
   pendingDependencies,
   ticketGroups,
-  ticketProgress,
   type FeatureDraft,
   type TicketStatus,
+  type WorkflowCardKind,
   type WorkflowChange,
   type WorkflowDecision,
   type WorkflowSnapshot,
@@ -14,17 +14,20 @@ import {
 } from "../domain/projectWorkflow";
 import { canvasightApi, WorkflowDeliveryUnknownError } from "../lib/canvasightApi";
 import { useI18n } from "../lib/i18n";
+import { WorkflowTreeCanvas } from "./WorkflowTreeCanvas";
 
 const labels = {
   zh: {
-    panel: "项目工作流", tree: "功能树", board: "看板", close: "返回画布", refresh: "刷新",
+    panel: "项目工作流", tree: "树模式", board: "看板", close: "自由画布", refresh: "刷新",
     newFeature: "拆分功能", description: "描述这个功能及其预期结果", generate: "请 Codex 拆分",
     generating: "已请求 Codex 生成草稿。草稿保存后会出现在这里。",
     paste: "粘贴草稿 JSON", json: "草稿 JSON", draft: "审核功能草稿", discard: "放弃草稿",
     confirm: "确认生成卡片", invalid: "请补齐功能、Issue 和 Ticket 字段。每个 Issue 至少有一张 Ticket，每张 Ticket 有独立 key、交付说明和验收条件。",
     ticketDescription: "交付说明", acceptance: "验收条件", evidence: "验收证据", submit: "提交验收",
     accept: "通过验收", return: "退回开发", start: "开始", blocked: "受阻", pending: "前置待验收",
-    done: "已实现", loading: "正在加载工作流…", empty: "暂无功能。描述一个功能即可开始拆分。",
+    loading: "正在加载工作流…", closePanel: "关闭侧栏", cancel: "取消", create: "创建卡片",
+    createFeature: "新增功能", createIssue: "新增 Issue", createTicket: "新增 Ticket", parent: "归属",
+    prerequisites: "前置 Ticket（可选）",
     emptyColumn: "暂无 Ticket", title: "标题", edit: "编辑", showJson: "编辑 JSON", hideJson: "隐藏 JSON",
     dependency: "前置 Ticket ID 或草稿 key（逗号分隔）", reason: "写下测试命令、结果或交付链接",
     success: "已启动 Ticket。", queued: "Ticket 已加入浏览器运行队列。",
@@ -32,14 +35,16 @@ const labels = {
     noBridge: "请在 Codex 聊天中输入功能描述，请它生成 Canvasight 功能草稿。草稿生成后可在这里刷新查看。"
   },
   en: {
-    panel: "Project workflow", tree: "Feature tree", board: "Board", close: "Back to canvas", refresh: "Refresh",
+    panel: "Project workflow", tree: "Tree", board: "Board", close: "Free canvas", refresh: "Refresh",
     newFeature: "Break down a feature", description: "Describe the feature and its expected outcome", generate: "Ask Codex to break down",
     generating: "Requested a draft from Codex. It will appear here after it is saved.",
     paste: "Paste draft JSON", json: "Draft JSON", draft: "Review feature draft", discard: "Discard draft",
     confirm: "Create cards", invalid: "Complete the feature, issue, and ticket fields. Give each issue at least one ticket and each ticket a key, delivery description, and acceptance criteria.",
     ticketDescription: "Deliverable", acceptance: "Acceptance criteria", evidence: "Acceptance evidence", submit: "Submit for review",
     accept: "Accept", return: "Return to development", start: "Start", blocked: "Blocked", pending: "Waiting for acceptance",
-    done: "Implemented", loading: "Loading workflow…", empty: "No features yet. Describe a feature to break it down.",
+    loading: "Loading workflow…", closePanel: "Close side panel", cancel: "Cancel", create: "Create card",
+    createFeature: "Add feature", createIssue: "Add issue", createTicket: "Add ticket", parent: "Parent",
+    prerequisites: "Prerequisite tickets (optional)",
     emptyColumn: "No tickets", title: "Title", edit: "Edit", showJson: "Edit JSON", hideJson: "Hide JSON",
     dependency: "Prerequisite ticket IDs or draft keys (comma-separated)", reason: "Add a test command, result, or delivery link",
     success: "Ticket started.", queued: "Ticket added to the browser run queue.",
@@ -63,6 +68,16 @@ interface DraftEditor {
   staged: boolean;
 }
 
+interface NewCard {
+  kind: WorkflowCardKind;
+  parentId?: string;
+  requestId: string;
+  title: string;
+  description: string;
+  acceptance: string;
+  dependsOn: string[];
+}
+
 export function ProjectWorkflow({ projectPath, projectName, onClose }: {
   projectPath: string;
   projectName: string;
@@ -80,6 +95,8 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [evidence, setEvidence] = useState("");
   const [editor, setEditor] = useState<DraftEditor | null>(null);
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [newCard, setNewCard] = useState<NewCard | null>(null);
   const [showJson, setShowJson] = useState(false);
   const [waitingForDraft, setWaitingForDraft] = useState(0);
   const pending = useRef(false);
@@ -109,6 +126,9 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
 
   const stagedId = snapshot?.draft?.requestId;
   useEffect(() => {
+    if (stagedId) setComposeOpen(true);
+  }, [stagedId]);
+  useEffect(() => {
     if (!waitingForDraft || (stagedId && editor?.requestId === stagedId)) return;
     const poll = window.setInterval(() => { if (!pending.current) void refresh(true); }, 1800);
     const stop = window.setTimeout(() => setWaitingForDraft(0), 120000);
@@ -123,10 +143,47 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
   const selected = snapshot?.tickets.find((ticket) => ticket.id === selectedId);
   const selectedBlocked = selected && snapshot ? pendingDependencies(selected, snapshot.tickets) : [];
   const nameFor = (id: string) => snapshot?.tickets.find((ticket) => ticket.id === id)?.title || id;
+  const parentTitle = newCard?.kind === "feature" ? projectName : newCard?.kind === "issue"
+    ? snapshot?.features.find((feature) => feature.id === newCard.parentId)?.title
+    : snapshot?.issues.find((issue) => issue.id === newCard?.parentId)?.title;
 
   function select(ticket: WorkflowTicket) {
+    if (pending.current) return;
     setSelectedId(ticket.id);
+    setNewCard(null);
+    setComposeOpen(false);
     setEvidence(ticket.evidence || "");
+  }
+
+  function openComposer() {
+    if (pending.current) return;
+    setSelectedId(null);
+    setNewCard(null);
+    setComposeOpen(true);
+  }
+
+  function addCard(kind: WorkflowCardKind, parentId?: string) {
+    if (pending.current) return;
+    setSelectedId(null);
+    setComposeOpen(false);
+    setError("");
+    setNotice("");
+    setNewCard({ kind, parentId, requestId: nanoid(), title: "", description: "", acceptance: "", dependsOn: [] });
+  }
+
+  function closeInspector() {
+    setNewCard(null);
+    setSelectedId(null);
+    setComposeOpen(false);
+  }
+
+  function createCard() {
+    if (!newCard || !newCard.title.trim() || !newCard.description.trim() || (newCard.kind === "ticket" && !newCard.acceptance.trim())) return;
+    void transact(async () => {
+      const { acceptance, dependsOn, ...card } = newCard;
+      await change({ action: "add-card", ...card, ...(card.kind === "ticket" ? { acceptance, dependsOn } : {}) });
+      setNewCard(null);
+    });
   }
 
   async function transact(action: () => Promise<void>) {
@@ -187,6 +244,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
       setEditor(null);
       setWaitingForDraft(0);
       setDescription("");
+      setComposeOpen(false);
     });
   }
 
@@ -196,6 +254,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
       if (editor.staged) await change({ action: "discard", requestId: editor.requestId });
       setEditor(null);
       setWaitingForDraft(0);
+      setComposeOpen(false);
     });
   }
 
@@ -231,30 +290,49 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
     );
   }
 
-  function progress(tickets: WorkflowTicket[]) {
-    const result = ticketProgress(tickets);
-    const aggregateStatus = result.complete ? copy.done : result.started ? status.in_progress : status.todo;
-    return <span className={result.complete ? "workflow-progress is-complete" : "workflow-progress"}>
-      {aggregateStatus} · {result.accepted}/{result.total}
-    </span>;
-  }
-
   return (
     <section className="project-workflow" aria-label={copy.panel} onKeyDown={(event) => {
       event.stopPropagation();
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !busy) {
+        if (newCard || selected || composeOpen) closeInspector();
+        else onClose();
+      }
     }}>
       <header className="workflow-header">
         <div><h1>{projectName}</h1><span>{copy.panel}</span></div>
         <div className="workflow-actions">
           <button aria-pressed={view === "tree"} onClick={() => setView("tree")}>{copy.tree}</button>
           <button aria-pressed={view === "board"} onClick={() => setView("board")}>{copy.board}</button>
+          <button onClick={openComposer} disabled={busy}>{copy.newFeature}</button>
           <button onClick={() => void refresh()} disabled={busy}>{copy.refresh}</button>
-          <button autoFocus onClick={onClose}>{copy.close}</button>
+          <button autoFocus onClick={onClose} disabled={busy}>{copy.close}</button>
         </div>
       </header>
       <div className="workflow-body">
         <div className="workflow-main">
+          {snapshot && <div className={`workflow-stage ${view === "board" ? "is-hidden" : ""}`} inert={view === "board"} aria-hidden={view === "board"}>
+            <WorkflowTreeCanvas projectPath={projectPath} projectName={projectName} snapshot={snapshot} onAdd={addCard} onSelect={select} selectedTicketId={selectedId ?? undefined} onDraft={openComposer} />
+          </div>}
+          {snapshot && view === "board" && <div className="workflow-board" aria-label={copy.board}>
+            {ticketGroups(snapshot.tickets).map((column) => (
+              <section key={column.status} className="workflow-column" aria-label={status[column.status]}>
+                <h2>{status[column.status]} <span>{column.tickets.length}</span></h2>
+                {column.tickets.map((ticket) => <div key={ticket.id}>
+                  {card(ticket)}
+                  <small>{snapshot.issues.find((issue) => issue.id === ticket.issueId)?.title}</small>
+                </div>)}
+                {!column.tickets.length && <p>{copy.emptyColumn}</p>}
+              </section>
+            ))}
+          </div>}
+          <div className="workflow-feedback">
+            {error && <p role="alert" className="workflow-error">{error}</p>}
+            {notice && <p role="status" className="workflow-notice">{notice}</p>}
+            {!snapshot && !error && <p aria-live="polite">{copy.loading}</p>}
+          </div>
+        </div>
+        {composeOpen && !newCard && !selected && <aside className="workflow-detail workflow-editor" aria-label={copy.newFeature}>
+          <header><h2>{copy.newFeature}</h2><button type="button" aria-label={copy.closePanel} onClick={closeInspector} disabled={busy}>×</button></header>
           <form className="workflow-composer" onSubmit={(event) => { event.preventDefault(); generate(); }}>
             <label>{copy.newFeature}<textarea rows={2} placeholder={copy.description} value={description} onChange={(event) => setDescription(event.currentTarget.value)} /></label>
             <div className="workflow-actions">
@@ -265,9 +343,6 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
               }}>{copy.paste}</button>
             </div>
           </form>
-          {error && <p role="alert" className="workflow-error">{error}</p>}
-          {notice && <p role="status" className="workflow-notice">{notice}</p>}
-          {!snapshot && !error && <p aria-live="polite">{copy.loading}</p>}
           {editor && (
             <section className="workflow-draft" aria-label={copy.draft}>
               <header>
@@ -286,43 +361,33 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
               </div>
             </section>
           )}
-          {snapshot && snapshot.features.length === 0 && <p className="workflow-notice">{copy.empty}</p>}
-          {snapshot && snapshot.features.length > 0 && (view === "tree" ? (
-            <ul className="workflow-tree" aria-label={copy.tree}>
-              {snapshot.features.map((feature) => {
-                const issues = snapshot.issues.filter((issue) => issue.featureId === feature.id);
-                const issueIds = new Set(issues.map((issue) => issue.id));
-                return <li key={feature.id}>
-                  <div className="workflow-tree-card">
-                    <small>Feature</small>
-                    <strong>{feature.title}</strong>{progress(snapshot.tickets.filter((ticket) => issueIds.has(ticket.issueId)))}
-                    <p>{feature.description}</p>
-                  </div>
-                  <ul>{issues.map((issue) => {
-                    const tickets = snapshot.tickets.filter((ticket) => ticket.issueId === issue.id);
-                    return <li key={issue.id}>
-                      <div className="workflow-tree-card"><small>Issue</small><strong>{issue.title}</strong>{progress(tickets)}<p>{issue.description}</p></div>
-                      <ul>{tickets.map((ticket) => <li key={ticket.id}>{card(ticket)}</li>)}</ul>
-                    </li>;
-                  })}</ul>
-                </li>;
-              })}
-            </ul>
-          ) : (
-            <div className="workflow-board" aria-label={copy.board}>
-              {ticketGroups(snapshot.tickets).map((column) => (
-                <section key={column.status} className="workflow-column" aria-label={status[column.status]}>
-                  <h2>{status[column.status]} <span>{column.tickets.length}</span></h2>
-                  {column.tickets.map((ticket) => <div key={ticket.id}>
-                    {card(ticket)}
-                    <small>{snapshot.issues.find((issue) => issue.id === ticket.issueId)?.title}</small>
-                  </div>)}
-                  {!column.tickets.length && <p>{copy.emptyColumn}</p>}
-                </section>
-              ))}
+        </aside>}
+        {newCard && <aside className="workflow-detail" aria-label={copy.create}>
+          <header><h2>{newCard.kind === "feature" ? copy.createFeature : newCard.kind === "issue" ? copy.createIssue : copy.createTicket}</h2>
+            <button type="button" aria-label={copy.closePanel} onClick={closeInspector} disabled={busy}>×</button></header>
+          <WorkflowField label={copy.parent}>{parentTitle}</WorkflowField>
+          <form className="workflow-card-form" onSubmit={(event) => { event.preventDefault(); createCard(); }}>
+            <label>{copy.title}<input autoFocus required value={newCard.title} onChange={(event) => setNewCard({ ...newCard, title: event.currentTarget.value })} /></label>
+            <label>{copy.ticketDescription}<textarea required rows={3} value={newCard.description} onChange={(event) => setNewCard({ ...newCard, description: event.currentTarget.value })} /></label>
+            {newCard.kind === "ticket" && <>
+              <label>{copy.acceptance}<textarea required rows={3} value={newCard.acceptance} onChange={(event) => setNewCard({ ...newCard, acceptance: event.currentTarget.value })} /></label>
+              {!!snapshot?.tickets.length && <fieldset className="workflow-prerequisites">
+                <legend>{copy.prerequisites}</legend>
+                {snapshot.tickets.map((ticket) => <label key={ticket.id}>
+                  <input type="checkbox" checked={newCard.dependsOn.includes(ticket.id)} onChange={(event) => setNewCard({
+                    ...newCard,
+                    dependsOn: event.currentTarget.checked ? [...newCard.dependsOn, ticket.id] : newCard.dependsOn.filter((id) => id !== ticket.id)
+                  })} />
+                  <span>{ticket.title} <small>{status[ticket.status]}</small></span>
+                </label>)}
+              </fieldset>}
+            </>}
+            <div className="workflow-actions">
+              <button type="button" onClick={closeInspector} disabled={busy}>{copy.cancel}</button>
+              <button type="submit" className="workflow-primary" disabled={busy || !newCard.title.trim() || !newCard.description.trim() || (newCard.kind === "ticket" && !newCard.acceptance.trim())}>{copy.create}</button>
             </div>
-          ))}
-        </div>
+          </form>
+        </aside>}
         {selected && (
           <aside className="workflow-detail" aria-label={selected.title}>
             <header><h2>{selected.title}</h2><button type="button" aria-label={language === "zh" ? "关闭 Ticket 详情" : "Close ticket detail"} onClick={() => setSelectedId(null)}>×</button></header>

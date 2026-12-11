@@ -36,7 +36,7 @@ Canvasight 以 [MIT License](LICENSE) 开源，Copyright (c) 2026 Niall Young。
 
 ### 功能树与看板（开发分支）
 
-在工作区点击「工作流」。在 Codex 对话里描述一个功能并要求拆成 Issue 和 Ticket，或在原生面板内点击「请 Codex 拆分」。编辑草稿和前置关系，确认后生成卡片。功能树与看板共享 Ticket 状态，项目工作流保存在 `.scatter/workflow.json`。
+在画布页栏点击「树模式」，可以从项目根卡沿连线展开功能、Issue 和 Ticket。在项目、功能或 Issue 卡上新增对应的子卡，拖动卡片或缩放画布查看关系。也可以在 Codex 对话里描述一个功能，或从树模式的「拆分功能」请求拆解，确认草稿后生成卡片。看板和树共用 Ticket 状态，项目工作流保存在 `.scatter/workflow.json`。
 
 开始只提交所选 Ticket。前置 Ticket 全部通过人工验收后，下游才可以开始。提交验收时填写验证结果，退回后重新提交。网页模式使用 Canvasight 现有的浏览器 Run 队列，绑定 Codex 任务后由 `await_canvasight_run` 接收。
 

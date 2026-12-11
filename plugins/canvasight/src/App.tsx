@@ -2748,7 +2748,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
                   setDrawer(null);
                   setSpacePanActive(false);
                   setWorkflowProjectPath(project.path);
-                }}>{language === "zh" ? "工作流" : "Workflow"}</button>
+                }}>{language === "zh" ? "树模式" : "Tree mode"}</button>
               </div>
               <CanvasFlowSurface
                 nodes={renderedNodes}

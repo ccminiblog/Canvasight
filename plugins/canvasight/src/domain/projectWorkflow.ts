@@ -45,7 +45,9 @@ export interface WorkflowSnapshot {
 }
 
 export type WorkflowDecision = "submit" | "accept" | "return";
+export type WorkflowCardKind = "feature" | "issue" | "ticket";
 export type WorkflowChange =
+  | { action: "add-card"; requestId: string; kind: WorkflowCardKind; parentId?: string; title: string; description: string; acceptance?: string; dependsOn?: string[] }
   | { action: "commit"; requestId: string; feature: FeatureDraft }
   | { action: "discard"; requestId: string }
   | { action: "submit"; ticketId: string; evidence: string }

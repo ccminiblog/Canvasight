@@ -13,7 +13,7 @@ When the user asks to decompose a product feature into trackable Issues and Tick
 
 - The Feature describes the user outcome. Each Issue gives an independently verifiable part of that outcome. Each Ticket has a stable draft key, one change, and concrete acceptance criteria.
 - Add a Ticket's `dependsOn` keys only for work that must pass acceptance before that Ticket can start. Tickets with independent work can stay ready together. Use the same draft keys when describing the split to the user.
-- Stage the result without starting work. Tell the user to open **Feature Workflow**, reload if it was already open, and review or edit the draft before confirming. Confirmation comes from the panel. An actual implementation result can be submitted for review there and needs a separate acceptance action before it unlocks work.
+- Stage the result without starting work. Tell the user to open **Tree mode** from the canvas toolbar, refresh if it was already open, and review or edit the draft before confirming. Confirmed cards appear on the project tree. An actual implementation result can be submitted for review from the Ticket and needs a separate acceptance action before it unlocks work.
 
 ## Prefer Specialized Skills
 

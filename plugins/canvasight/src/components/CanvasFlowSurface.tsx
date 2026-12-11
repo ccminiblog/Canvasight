@@ -29,6 +29,8 @@ const nodeConnectButtonSize = 20;
 type FlowProp =
   | "defaultViewport"
   | "edges"
+  | "fitView"
+  | "fitViewOptions"
   | "isValidConnection"
   | "nodes"
   | "onConnect"
@@ -50,6 +52,8 @@ type FlowProp =
 
 export type CanvasFlowSurfaceProps = Pick<ReactFlowProps<Node, Edge>, FlowProp> & {
   panModeActive: boolean;
+  workflow?: boolean;
+  nodeTypesOverride?: NodeTypes;
 };
 
 function connectionLineStartX(x: number, position: Position): number {
@@ -81,12 +85,12 @@ function ScatterConnectionLine({
   return <path className="scatter-connection-path" d={path} style={connectionLineStyle} />;
 }
 
-function CanvasFlowSurfaceComponent({ panModeActive, ...props }: CanvasFlowSurfaceProps): ReactElement {
+function CanvasFlowSurfaceComponent({ panModeActive, workflow = false, nodeTypesOverride, ...props }: CanvasFlowSurfaceProps): ReactElement {
   useRenderCommitMetric("canvasFlow");
   return (
     <ReactFlow
       {...props}
-      nodeTypes={nodeTypes}
+      nodeTypes={nodeTypesOverride ?? nodeTypes}
       edgeTypes={edgeTypes}
       connectionLineComponent={ScatterConnectionLine}
       defaultEdgeOptions={defaultEdgeOptions}
@@ -95,18 +99,19 @@ function CanvasFlowSurfaceComponent({ panModeActive, ...props }: CanvasFlowSurfa
       maxZoom={canvasMaxZoom}
       connectOnClick={false}
       deleteKeyCode={null}
-      disableKeyboardA11y
+      disableKeyboardA11y={!workflow}
       nodesDraggable={!panModeActive}
+      nodesConnectable={!workflow}
       panActivationKeyCode={null}
-      panOnDrag={panModeActive}
-      panOnScroll
+      panOnDrag={workflow || panModeActive}
+      panOnScroll={!workflow}
       panOnScrollMode={PanOnScrollMode.Free}
       selectionKeyCode={null}
-      selectionOnDrag={!panModeActive}
-      zoomActivationKeyCode="Meta"
+      selectionOnDrag={!workflow && !panModeActive}
+      zoomActivationKeyCode={workflow ? null : "Meta"}
       zoomOnDoubleClick={false}
       zoomOnPinch
-      zoomOnScroll={false}
+      zoomOnScroll={workflow}
     >
       <Background gap={28} size={1} color="rgba(125, 125, 125, 0.22)" />
     </ReactFlow>

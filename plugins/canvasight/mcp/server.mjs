@@ -18205,6 +18205,7 @@ var WorkflowError = class extends Error {
   }
 };
 var ticketIdPrefix = "workflow-ticket-";
+var draftIdPrefix = "workflow-draft-";
 var newId = (kind) => "workflow-".concat(kind, "-").concat(crypto.randomUUID());
 var badInput = (message) => new WorkflowError(400, message, "invalid_workflow_input");
 var conflict = (message, code, details) => new WorkflowError(409, message, code, details);
@@ -18222,18 +18223,20 @@ function cardDescription(value, name) {
     description: requiredText(value?.description, "".concat(name, ".description"))
   };
 }
+function normalizedDependencies(dependsOn = [], name) {
+  if (!Array.isArray(dependsOn)) throw badInput("".concat(name, ".dependsOn must be an array of Ticket keys or IDs."));
+  const dependencies = dependsOn.map((id) => requiredText(id, "".concat(name, " dependency")));
+  if (new Set(dependencies).size !== dependencies.length) throw badInput("".concat(name, " contains a duplicate dependency."));
+  return dependencies;
+}
 function normalizedTicket(ticket) {
   const key = requiredText(ticket?.key, "ticket.key");
   if (key.startsWith(ticketIdPrefix)) throw badInput("Ticket key ".concat(key, " is reserved."));
-  const dependsOn = ticket?.dependsOn ?? [];
-  if (!Array.isArray(dependsOn)) throw badInput("Ticket ".concat(key, ".dependsOn must be an array of Ticket keys or IDs."));
-  const dependencies = dependsOn.map((id) => requiredText(id, "Ticket ".concat(key, " dependency")));
-  if (new Set(dependencies).size !== dependencies.length) throw badInput("Ticket ".concat(key, " contains a duplicate dependency."));
   return {
     key,
     ...cardDescription(ticket, "Ticket ".concat(key)),
     acceptance: requiredText(ticket?.acceptance, "Ticket ".concat(key, ".acceptance")),
-    dependsOn: dependencies
+    dependsOn: normalizedDependencies(ticket?.dependsOn ?? [], "Ticket ".concat(key))
   };
 }
 function normalizeFeatureDraft(feature, existing) {
@@ -18289,7 +18292,7 @@ function commitFeature(workflow, input) {
     if (receipt.fingerprint !== fingerprint) throw conflict("This draft was already committed with different content.", "workflow_request_reused");
     return false;
   }
-  if ((workflow.draft || requestId.startsWith("workflow-draft-")) && workflow.draft?.requestId !== requestId) {
+  if ((workflow.draft || requestId.startsWith(draftIdPrefix)) && workflow.draft?.requestId !== requestId) {
     throw conflict("A different feature draft is waiting for review. Reload it before confirming.", "workflow_draft_changed");
   }
   const feature = { id: newId("feature"), title: draft.title, description: draft.description };
@@ -18310,6 +18313,53 @@ function commitFeature(workflow, input) {
   }
   workflow.receipts.push({ requestId, fingerprint });
   delete workflow.draft;
+  return true;
+}
+function addCard(workflow, input) {
+  const requestId = requiredText(input.requestId, "requestId");
+  if (requestId.startsWith(draftIdPrefix)) throw badInput("Use a separate requestId to create a card.");
+  const { kind } = input;
+  const card = cardDescription(input, kind);
+  let collection;
+  if (kind !== "ticket" && (input.acceptance !== void 0 || input.dependsOn !== void 0)) {
+    throw badInput("Acceptance and prerequisites apply to Ticket cards.");
+  }
+  switch (kind) {
+    case "feature":
+      if (input.parentId !== void 0) throw badInput("A Feature belongs directly to the project.");
+      collection = workflow.features;
+      break;
+    case "issue": {
+      const featureId = requiredText(input.parentId, "Feature parentId");
+      if (!workflow.features.some(({ id }) => id === featureId)) throw badInput("The Feature is not in this project.");
+      card.featureId = featureId;
+      collection = workflow.issues;
+      break;
+    }
+    case "ticket": {
+      const issueId = requiredText(input.parentId, "Issue parentId");
+      if (!workflow.issues.some(({ id }) => id === issueId)) throw badInput("The Issue is not in this project.");
+      card.issueId = issueId;
+      card.acceptance = requiredText(input.acceptance, "Ticket acceptance");
+      card.dependsOn = normalizedDependencies(input.dependsOn, "Ticket");
+      const ticketIds = new Set(workflow.tickets.map(({ id }) => id));
+      const missing = card.dependsOn.find((id) => !ticketIds.has(id));
+      if (missing !== void 0) throw badInput("Unknown prerequisite ".concat(missing, "."));
+      card.status = "todo";
+      collection = workflow.tickets;
+      break;
+    }
+    default:
+      throw badInput("Unsupported Canvasight card kind.");
+  }
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ action: "add-card", kind, card })).digest("hex");
+  const receipt = workflow.receipts.find((item) => item.requestId === requestId);
+  if (receipt) {
+    if (receipt.fingerprint !== fingerprint) throw conflict("This request was already used with different content.", "workflow_request_reused");
+    return false;
+  }
+  collection.push({ id: newId(kind), ...card });
+  workflow.receipts.push({ requestId, fingerprint });
   return true;
 }
 function workflowTicket(workflow, id) {
@@ -18342,6 +18392,8 @@ function updateWorkflow(workflow, input) {
     }
     case "commit":
       return commitFeature(workflow, input);
+    case "add-card":
+      return addCard(workflow, input);
     case "submit": {
       const ticket = workflowTicket(workflow, requiredText(input.ticketId, "ticketId"));
       verifyStatus(ticket, "in_progress");

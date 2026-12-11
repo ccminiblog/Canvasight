@@ -255,3 +255,83 @@ test("feature review, project isolation, and guarded serial/parallel Ticket star
     await fsp.rm(h.root, { recursive: true, force: true });
   }
 });
+
+test("create workflow tree cards from their parents and retain the Ticket launch gate", { timeout: 30_000 }, async () => {
+  const h = await harness();
+  try {
+    await h.startDaemon();
+    const session = await h.openSession();
+    const otherTab = await h.openSession("workflow-other-tab");
+    const staged = await h.stageThroughMcp(feature);
+    const add = (requestId, kind, fields = {}) => ({ action: "add-card", requestId, kind, ...card(requestId), ...fields });
+
+    const addFeature = add("manual-feature", "feature");
+    const withFeature = await h.request(session.workflow, addFeature);
+    assert.equal(withFeature.features.length, 1);
+    assert.deepEqual(withFeature.issues, []);
+    assert.deepEqual(withFeature.draft, staged);
+    assert.deepEqual(await h.request(otherTab.workflow, addFeature), withFeature);
+    assert.equal((await h.request(session.workflow, { ...addFeature, title: "Changed" }, 409)).code, "workflow_request_reused");
+    assert.equal((await h.request(session.workflow, { action: "commit", requestId: addFeature.requestId, feature }, 409)).code, "workflow_request_reused");
+    assert.deepEqual(await h.request(session.workflow), withFeature);
+
+    const featureId = withFeature.features[0].id;
+    const addIssue = add("manual-issue", "issue", { parentId: featureId });
+    const withIssue = await h.request(session.workflow, addIssue);
+    const issue = withIssue.issues[0];
+    assert.equal(issue.featureId, featureId);
+    assert.equal(withIssue.tickets.length, 0);
+
+    const otherProject = await h.request("/api/sessions", { projectPath: h.otherProjectPath, threadId: "workflow-other-project" });
+    const otherWorkflow = `/api/sessions/${otherProject.session.sessionId}/workflow`;
+    const beforeOtherProject = await h.request(otherWorkflow);
+    await h.request(otherWorkflow, addIssue, 400);
+    assert.deepEqual(await h.request(otherWorkflow), beforeOtherProject);
+
+    const addPrerequisite = add("manual-prerequisite", "ticket", { parentId: issue.id, acceptance: "Verify the API." });
+    const [withTicket, replay] = await Promise.all([
+      h.request(session.workflow, addPrerequisite),
+      h.request(otherTab.workflow, addPrerequisite)
+    ]);
+    assert.deepEqual(withTicket, replay);
+    assert.equal(withTicket.tickets.length, 1);
+    const prerequisite = withTicket.tickets[0];
+    assert.equal(prerequisite.issueId, issue.id);
+    assert.equal(prerequisite.status, "todo");
+
+    const invalid = [
+      add("feature-with-parent", "feature", { parentId: featureId }),
+      add("issue-under-issue", "issue", { parentId: issue.id }),
+      add("ticket-under-feature", "ticket", { parentId: featureId, acceptance: "Verify." }),
+      add("empty-title", "ticket", { parentId: issue.id, title: " ", acceptance: "Verify." }),
+      add("empty-acceptance", "ticket", { parentId: issue.id, acceptance: " " }),
+      add("unknown-prerequisite", "ticket", { parentId: issue.id, acceptance: "Verify.", dependsOn: ["missing"] }),
+      add("duplicate-prerequisite", "ticket", { parentId: issue.id, acceptance: "Verify.", dependsOn: [prerequisite.id, prerequisite.id] })
+    ];
+    for (const input of invalid) {
+      assert.equal((await h.request(session.workflow, input, 400)).code, "invalid_workflow_input");
+    }
+    assert.deepEqual(await h.request(session.workflow), withTicket);
+
+    const addDependent = add("manual-dependent", "ticket", { parentId: issue.id, acceptance: "Verify the UI.", dependsOn: [prerequisite.id] });
+    const dependent = (await h.request(session.workflow, addDependent)).tickets[1];
+    const blocked = await h.request(session.run, { workflowTicketId: dependent.id }, 409);
+    assert.equal(blocked.code, "workflow_ticket_blocked");
+    assert.deepEqual(blocked.details.blockers.map(({ id }) => id), [prerequisite.id]);
+    await h.request(session.run, { workflowTicketId: prerequisite.id });
+    const review = await h.request(session.workflow, { action: "submit", ticketId: prerequisite.id, evidence: "API tests passed." });
+    assert.equal((await h.request(session.run, { workflowTicketId: dependent.id }, 409)).code, "workflow_ticket_blocked");
+    await h.request(session.workflow, { action: "accept", ticketId: prerequisite.id, reviewVersion: review.tickets[0].reviewVersion });
+    const final = (await h.request(session.run, { workflowTicketId: dependent.id })).workflow;
+    assert.equal(final.tickets[1].status, "in_progress");
+    assert.deepEqual(final.draft, staged);
+
+    await h.stopDaemon();
+    await h.startDaemon();
+    const reopened = await h.openSession();
+    assert.deepEqual(await h.request(reopened.workflow, addDependent), final);
+  } finally {
+    await h.stopDaemon();
+    await fsp.rm(h.root, { recursive: true, force: true });
+  }
+});
