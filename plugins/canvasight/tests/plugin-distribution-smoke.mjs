@@ -82,7 +82,7 @@ try {
   );
   const toolsStage = diagnostic.stages?.find((stage) => stage.stage === "tools_list_ok");
   assert.ok(toolsStage, "installed MCP registration probe did not complete tools/list");
-  assert.equal(toolsStage.toolCount, 17, "installed MCP server must expose exactly 17 tools");
+  assert.equal(toolsStage.toolCount, 18, "installed MCP server must expose exactly 18 tools");
   assert.equal(
     toolsStage.requiredToolsPresent,
     true,
@@ -98,6 +98,7 @@ try {
     true,
     "installed MCP server is missing add_canvasight_generated_images"
   );
+  assert.equal(toolsStage.featureDraftToolPresent, true, "installed MCP server is missing stage_canvasight_feature_draft");
 
   console.log(
     `Canvasight clean distribution smoke passed (${toolsStage.toolCount} tools, no node_modules or caches).`

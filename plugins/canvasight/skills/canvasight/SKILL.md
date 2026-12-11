@@ -1,11 +1,19 @@
 ---
 name: canvasight
-description: "Canvasight plugin index. Use when the user explicitly mentions Canvasight or Scatter, says 打开画布 / 打开 Canvasight, asks @Canvasight to generate an image into the canvas, and the request spans multiple Canvasight workflows, or when a Canvasight canvas is already open/attached and a later request is ambiguous or large enough to decide whether it should route through graph writing before direct execution."
+description: "Canvasight plugin index. Use for Canvasight or Scatter workflows including 打开画布 / 打开 Canvasight, image generation in the canvas, and splitting a feature into Issue and Ticket cards with a tree, board, and execution dependencies."
 ---
 
 # Canvasight
 
 Use this skill as the narrow index for Canvasight-specific work that does not clearly fit one specialized Canvasight skill.
+
+## Project Feature Drafts
+
+When the user asks to decompose a product feature into trackable Issues and Tickets, call `stage_canvasight_feature_draft` for the current project. Use the draft workflow for these cards and the graph writer for freeform diagrams.
+
+- The Feature describes the user outcome. Each Issue gives an independently verifiable part of that outcome. Each Ticket has a stable draft key, one change, and concrete acceptance criteria.
+- Add a Ticket's `dependsOn` keys only for work that must pass acceptance before that Ticket can start. Tickets with independent work can stay ready together. Use the same draft keys when describing the split to the user.
+- Stage the result without starting work. Tell the user to open **Feature Workflow**, reload if it was already open, and review or edit the draft before confirming. Confirmation comes from the panel. An actual implementation result can be submitted for review there and needs a separate acceptance action before it unlocks work.
 
 ## Prefer Specialized Skills
 
@@ -24,5 +32,5 @@ Use this skill as the narrow index for Canvasight-specific work that does not cl
 - Page write behavior is controlled by `mode`; task structure is controlled by `graphType`.
 - Normal plugin use should not ask the user to run `npm run dev`.
 - `open_canvasight` completion is provisional. Treat its `sessionId` plus `openAttemptId` and the mandatory instance-bound await as one open action. Only verified fullscreen readiness with true React/project/canvas evidence confirms the native widget; fallback, daemon health, resource reads, and automated tests do not.
-- An open Canvasight session creates active canvas context. If the user says "用画布", "放到画布", "写到画布", or equivalent while Canvasight is active, treat "canvas" as Canvasight graph writing unless they explicitly mean a web `<canvas>` element.
+- An open Canvasight session creates active canvas context. Route explicit Feature, Issue, or Ticket decomposition to Project Feature Drafts. Other requests to write to the canvas use graph writing when they refer to the Canvasight graph.
 - Prefer graph writing for later medium or complex structured requests, but keep small direct commands and Run payloads on their normal path.

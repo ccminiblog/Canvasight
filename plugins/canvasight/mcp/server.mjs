@@ -15050,7 +15050,7 @@ var init_v4 = __esm({
 
 // mcp/server.source.mjs
 import { spawn } from "node:child_process";
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import fs2 from "node:fs";
 import fsp2 from "node:fs/promises";
 import http from "node:http";
@@ -17770,6 +17770,59 @@ function createToolCatalog({
       outputSchema: canvasightGraphContextOutputSchema2
     },
     {
+      name: "stage_canvasight_feature_draft",
+      description: "Convert a user-described feature into a reviewable Canvasight Feature, Issue and Ticket draft. Keep each Issue independently verifiable and each Ticket concrete, with acceptance criteria. Use unique Ticket keys throughout the draft and put only real prerequisites in dependsOn. The user must review and confirm the staged draft in the Work Board before it creates cards.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          projectPath: { type: "string", description: "Absolute local project path for the user-visible canvas." },
+          threadId: { type: "string", description: "Optional current Codex task id." },
+          feature: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              description: { type: "string" },
+              issues: {
+                type: "array",
+                minItems: 1,
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    description: { type: "string" },
+                    tickets: {
+                      type: "array",
+                      minItems: 1,
+                      items: {
+                        type: "object",
+                        properties: {
+                          key: { type: "string", description: "Unique key for this Ticket within the entire feature draft." },
+                          title: { type: "string" },
+                          description: { type: "string" },
+                          acceptance: { type: "string" },
+                          dependsOn: { type: "array", items: { type: "string" }, description: "Prerequisite Ticket keys within the draft or existing Ticket IDs in this project." }
+                        },
+                        required: ["key", "title", "description", "acceptance"],
+                        additionalProperties: false
+                      }
+                    }
+                  },
+                  required: ["title", "description", "tickets"],
+                  additionalProperties: false
+                }
+              }
+            },
+            required: ["title", "description", "issues"],
+            additionalProperties: false
+          }
+        },
+        required: ["projectPath", "feature"],
+        additionalProperties: false
+      },
+      outputSchema: looseObjectOutputSchema2,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    },
+    {
       name: "write_canvasight_graph",
       description: "Write Pages, Markdown Task Nodes, managed Asset Nodes, single-level Groups, membership, and semantic Edges into a project's .scatter/scatter.json so Codex or another AI can create an editable Canvasight graph. New inline Task attachments are forbidden. Image, SVG, video, and ordinary files share one Asset shape whose presentation is inferred from a server-validated managed file. Group membership uses parentId rather than Edges; legacy attachment promotion is a context-bound Task-to-Asset operation. Prefer this when Canvasight is active and a later user request is medium, complex, multi-step, architectural, product-planning, article-mapping, or otherwise benefits from decomposition before direct execution. Saved global Task templates may be reused through templateId or templateQuery; legacy template attachments are copied into project Assets instead of restored inline.",
       inputSchema: {
@@ -18141,8 +18194,208 @@ function createToolCatalog({
   ];
 }
 
-// mcp/infrastructure/generated-images.mjs
+// mcp/domain/workflow.mjs
 import crypto from "node:crypto";
+var WorkflowError = class extends Error {
+  constructor(statusCode, message, code, details) {
+    super(message);
+    this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
+  }
+};
+var ticketIdPrefix = "workflow-ticket-";
+var newId = (kind) => "workflow-".concat(kind, "-").concat(crypto.randomUUID());
+var badInput = (message) => new WorkflowError(400, message, "invalid_workflow_input");
+var conflict = (message, code, details) => new WorkflowError(409, message, code, details);
+function requiredText(value, name) {
+  if (typeof value !== "string" || !value.trim()) throw badInput("".concat(name, " must be a nonempty string."));
+  return value.trim();
+}
+function nonemptyList(value, name) {
+  if (!Array.isArray(value) || !value.length) throw badInput("".concat(name, " must contain at least one item."));
+  return value;
+}
+function cardDescription(value, name) {
+  return {
+    title: requiredText(value?.title, "".concat(name, ".title")),
+    description: requiredText(value?.description, "".concat(name, ".description"))
+  };
+}
+function normalizedTicket(ticket) {
+  const key = requiredText(ticket?.key, "ticket.key");
+  if (key.startsWith(ticketIdPrefix)) throw badInput("Ticket key ".concat(key, " is reserved."));
+  const dependsOn = ticket?.dependsOn ?? [];
+  if (!Array.isArray(dependsOn)) throw badInput("Ticket ".concat(key, ".dependsOn must be an array of Ticket keys or IDs."));
+  const dependencies = dependsOn.map((id) => requiredText(id, "Ticket ".concat(key, " dependency")));
+  if (new Set(dependencies).size !== dependencies.length) throw badInput("Ticket ".concat(key, " contains a duplicate dependency."));
+  return {
+    key,
+    ...cardDescription(ticket, "Ticket ".concat(key)),
+    acceptance: requiredText(ticket?.acceptance, "Ticket ".concat(key, ".acceptance")),
+    dependsOn: dependencies
+  };
+}
+function normalizeFeatureDraft(feature, existing) {
+  const draft = {
+    ...cardDescription(feature, "feature"),
+    issues: nonemptyList(feature?.issues, "feature.issues").map((issue2) => ({
+      ...cardDescription(issue2, "issue"),
+      tickets: nonemptyList(issue2?.tickets, "issue.tickets").map(normalizedTicket)
+    }))
+  };
+  const byKey = /* @__PURE__ */ new Map();
+  for (const ticket of draft.issues.flatMap((issue2) => issue2.tickets)) {
+    if (byKey.has(ticket.key)) throw badInput("Duplicate Ticket key: ".concat(ticket.key, "."));
+    byKey.set(ticket.key, ticket);
+  }
+  const existingIds = new Set(existing.tickets.map((ticket) => ticket.id));
+  const dependents = new Map([...byKey.keys()].map((key) => [key, []]));
+  const waiting = /* @__PURE__ */ new Map();
+  for (const [key, ticket] of byKey) {
+    let draftDependencies = 0;
+    for (const dependency of ticket.dependsOn) {
+      if (dependency === key) throw badInput("Ticket ".concat(key, " cannot depend on itself."));
+      if (byKey.has(dependency)) {
+        dependents.get(dependency).push(key);
+        draftDependencies += 1;
+      } else if (!existingIds.has(dependency)) {
+        throw badInput("Ticket ".concat(key, " references unknown prerequisite ").concat(dependency, "."));
+      }
+    }
+    waiting.set(key, draftDependencies);
+  }
+  const ready = [...waiting.keys()].filter((key) => waiting.get(key) === 0);
+  for (let index = 0; index < ready.length; index += 1) {
+    for (const dependent of dependents.get(ready[index])) {
+      const remaining = waiting.get(dependent) - 1;
+      waiting.set(dependent, remaining);
+      if (remaining === 0) ready.push(dependent);
+    }
+  }
+  if (ready.length !== byKey.size) throw badInput("Ticket dependencies contain a cycle.");
+  return draft;
+}
+function workflowSnapshot(workflow) {
+  const { features, issues, tickets, draft, revision } = workflow;
+  return { features, issues, tickets, revision, ...draft ? { draft } : {} };
+}
+function commitFeature(workflow, input) {
+  const requestId = requiredText(input.requestId, "requestId");
+  const draft = normalizeFeatureDraft(input.feature, workflow);
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify(draft)).digest("hex");
+  const receipt = workflow.receipts.find((item) => item.requestId === requestId);
+  if (receipt) {
+    if (receipt.fingerprint !== fingerprint) throw conflict("This draft was already committed with different content.", "workflow_request_reused");
+    return false;
+  }
+  if ((workflow.draft || requestId.startsWith("workflow-draft-")) && workflow.draft?.requestId !== requestId) {
+    throw conflict("A different feature draft is waiting for review. Reload it before confirming.", "workflow_draft_changed");
+  }
+  const feature = { id: newId("feature"), title: draft.title, description: draft.description };
+  const ticketIds = new Map(draft.issues.flatMap((issue2) => issue2.tickets.map(({ key }) => [key, newId("ticket")])));
+  workflow.features.push(feature);
+  for (const { tickets, ...issueData } of draft.issues) {
+    const issue2 = { id: newId("issue"), featureId: feature.id, ...issueData };
+    workflow.issues.push(issue2);
+    for (const { key, dependsOn, ...ticket } of tickets) {
+      workflow.tickets.push({
+        id: ticketIds.get(key),
+        issueId: issue2.id,
+        ...ticket,
+        dependsOn: dependsOn.map((dependency) => ticketIds.get(dependency) ?? dependency),
+        status: "todo"
+      });
+    }
+  }
+  workflow.receipts.push({ requestId, fingerprint });
+  delete workflow.draft;
+  return true;
+}
+function workflowTicket(workflow, id) {
+  const ticket = workflow.tickets.find((candidate) => candidate.id === id);
+  if (!ticket) throw new WorkflowError(404, "Canvasight Ticket not found in this project.", "workflow_ticket_not_found");
+  return ticket;
+}
+function verifyStatus(ticket, requiredStatus) {
+  if (ticket.status !== requiredStatus) {
+    throw conflict("Ticket ".concat(ticket.title, " is ").concat(ticket.status, ". Expected ").concat(requiredStatus, "."), "workflow_ticket_state_conflict");
+  }
+}
+function updateWorkflow(workflow, input) {
+  switch (input?.action) {
+    case "stage": {
+      const feature = normalizeFeatureDraft(input.feature, workflow);
+      if (workflow.draft) {
+        if (JSON.stringify(workflow.draft.feature) === JSON.stringify(feature)) return false;
+        throw conflict("A feature draft is already waiting for review. Confirm or discard it before creating another.", "workflow_draft_pending");
+      }
+      workflow.draft = { requestId: newId("draft"), feature };
+      return true;
+    }
+    case "discard": {
+      const requestId = requiredText(input.requestId, "requestId");
+      if (!workflow.draft) return false;
+      if (workflow.draft.requestId !== requestId) throw conflict("The feature draft changed. Reload before discarding it.", "workflow_draft_changed");
+      delete workflow.draft;
+      return true;
+    }
+    case "commit":
+      return commitFeature(workflow, input);
+    case "submit": {
+      const ticket = workflowTicket(workflow, requiredText(input.ticketId, "ticketId"));
+      verifyStatus(ticket, "in_progress");
+      ticket.evidence = requiredText(input.evidence, "evidence");
+      ticket.reviewVersion = (ticket.reviewVersion ?? 0) + 1;
+      ticket.status = "in_review";
+      return true;
+    }
+    case "accept":
+    case "return": {
+      const ticket = workflowTicket(workflow, requiredText(input.ticketId, "ticketId"));
+      verifyStatus(ticket, "in_review");
+      if (!Number.isSafeInteger(input.reviewVersion) || input.reviewVersion !== ticket.reviewVersion) {
+        throw conflict("The Ticket review changed. Reload its current evidence before deciding.", "workflow_review_changed");
+      }
+      ticket.status = input.action === "accept" ? "accepted" : "in_progress";
+      return true;
+    }
+    default:
+      throw badInput("Unsupported Canvasight workflow action.");
+  }
+}
+function workflowRunTicketId(input) {
+  if (Object.hasOwn(input ?? {}, "workflowTicketId")) return requiredText(input.workflowTicketId, "workflowTicketId");
+  if (Array.isArray(input?.nodeIds) && input.nodeIds.some((id) => typeof id === "string" && id.startsWith(ticketIdPrefix))) {
+    throw badInput("Start a workflow Ticket through its gated Run entry.");
+  }
+  return null;
+}
+function prepareWorkflowTicket(workflow, id, language) {
+  const ticket = workflowTicket(workflow, id);
+  verifyStatus(ticket, "todo");
+  const byId = new Map(workflow.tickets.map((item) => [item.id, item]));
+  const blockers = ticket.dependsOn.filter((dependency) => byId.get(dependency)?.status !== "accepted").map((dependency) => ({ id: dependency, title: byId.get(dependency)?.title ?? dependency }));
+  if (blockers.length) {
+    throw conflict("Unaccepted prerequisites: ".concat(blockers.map(({ title }) => title).join(", "), "."), "workflow_ticket_blocked", { blockers });
+  }
+  const issue2 = workflow.issues.find((item) => item.id === ticket.issueId);
+  const feature = issue2 && workflow.features.find((item) => item.id === issue2.featureId);
+  if (!feature) throw new WorkflowError(500, "Canvasight Ticket has no valid feature lineage.", "invalid_workflow_store");
+  const headings = language === "en" ? { scope: "Implement this Ticket only. Report verification results for human review.", accept: "Acceptance criteria" } : { scope: "仅实现本 Ticket，并提交验证结果供人工验收。", accept: "验收标准" };
+  const markdown = [
+    "# Canvasight Ticket · ".concat(ticket.title),
+    "".concat(feature.title, " → ").concat(issue2.title, " → ").concat(ticket.title),
+    headings.scope,
+    ticket.description,
+    "## ".concat(headings.accept),
+    ticket.acceptance
+  ].join("\n\n");
+  return { ticket, markdown };
+}
+
+// mcp/infrastructure/generated-images.mjs
+import crypto2 from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -18236,7 +18489,7 @@ function createGeneratedImageWriter(dependencies) {
     }
   }
   async function sha256File(filePath) {
-    const hash2 = crypto.createHash("sha256");
+    const hash2 = crypto2.createHash("sha256");
     await new Promise((resolve, reject) => {
       const stream = fs.createReadStream(filePath);
       stream.on("data", (chunk) => hash2.update(chunk));
@@ -18314,7 +18567,7 @@ function createGeneratedImageWriter(dependencies) {
     const now = nowIso2();
     return inspectedImages.map((image, index) => {
       const originalName = safeFileName2(path.basename(image.sourcePath));
-      const uniqueName = "".concat(Date.now(), "-").concat(crypto.randomBytes(4).toString("hex"), "-").concat(originalName);
+      const uniqueName = "".concat(Date.now(), "-").concat(crypto2.randomBytes(4).toString("hex"), "-").concat(originalName);
       const storedPath = path.join(assetsRoot, uniqueName);
       const attachment = normalizeAttachment2({
         id: deterministicUniqueId2("generated-asset", clientMutationId, "".concat(index + 1, ":").concat(image.digest), usedAssetIds),
@@ -18344,7 +18597,7 @@ function createGeneratedImageWriter(dependencies) {
           throw new HttpError2(403, "Generated image moved outside an allowed directory: ".concat(path.basename(image.sourcePath)), "generated_image_path_forbidden");
         }
         await fsp.mkdir(path.dirname(image.storedPath), { recursive: true });
-        const temporaryPath = "".concat(image.storedPath, ".").concat(process.pid, ".").concat(crypto.randomBytes(4).toString("hex"), ".tmp");
+        const temporaryPath = "".concat(image.storedPath, ".").concat(process.pid, ".").concat(crypto2.randomBytes(4).toString("hex"), ".tmp");
         try {
           await fsp.copyFile(realSourcePath, temporaryPath, fs.constants.COPYFILE_EXCL);
           const copiedFormat = generatedImageFormat(await readFileHeader(temporaryPath));
@@ -19212,7 +19465,7 @@ async function exportMarkdownToDownloads(session, input) {
   const downloadsDirectory = path2.resolve(process.env.CANVASIGHT_EXPORT_DIR || path2.join(os2.homedir(), "Downloads"));
   await fsp2.mkdir(downloadsDirectory, { recursive: true });
   const targetPath = await uniqueDownloadPath(downloadsDirectory, stem, extension);
-  const temporaryPath = path2.join(downloadsDirectory, ".".concat(path2.basename(targetPath), ".").concat(crypto2.randomUUID(), ".tmp"));
+  const temporaryPath = path2.join(downloadsDirectory, ".".concat(path2.basename(targetPath), ".").concat(crypto3.randomUUID(), ".tmp"));
   try {
     await fsp2.writeFile(temporaryPath, bytes);
     await fsp2.rename(temporaryPath, targetPath);
@@ -19293,7 +19546,7 @@ function defaultScatterDocument(projectPath) {
 function defaultScatterPage(index = 0) {
   const now = nowIso();
   return {
-    id: "page-".concat(crypto2.randomBytes(5).toString("hex")),
+    id: "page-".concat(crypto3.randomBytes(5).toString("hex")),
     name: "Page ".concat(index + 1),
     createdAt: now,
     updatedAt: now,
@@ -19375,7 +19628,7 @@ async function writePreferences(value) {
   const preferences = normalizePreferences(value);
   await fsp2.mkdir(canvasightHome(), { recursive: true });
   const targetPath = canvasightPreferencesPath();
-  const temporaryPath = "".concat(targetPath, ".").concat(process.pid, ".").concat(crypto2.randomBytes(4).toString("hex"), ".tmp");
+  const temporaryPath = "".concat(targetPath, ".").concat(process.pid, ".").concat(crypto3.randomBytes(4).toString("hex"), ".tmp");
   try {
     await fsp2.writeFile(temporaryPath, "".concat(JSON.stringify(preferences, null, 2), "\n"), "utf8");
     await fsp2.rename(temporaryPath, targetPath);
@@ -19390,7 +19643,7 @@ function normalizeNodeTemplate(value) {
   const now = nowIso();
   const body = value.body.trim();
   return {
-    id: typeof value.id === "string" && value.id ? value.id : "template-".concat(crypto2.randomBytes(8).toString("hex")),
+    id: typeof value.id === "string" && value.id ? value.id : "template-".concat(crypto3.randomBytes(8).toString("hex")),
     title: typeof value.title === "string" && value.title.trim() ? value.title.trim() : body.slice(0, 40),
     body,
     attachments: Array.isArray(value.attachments) ? value.attachments.map(normalizeAttachment) : [],
@@ -19413,12 +19666,12 @@ async function copyTemplateAttachments(attachments) {
       continue;
     }
     const originalName = safeFileName(attachment.originalName);
-    const uniqueName = "".concat(Date.now(), "-").concat(crypto2.randomBytes(4).toString("hex"), "-").concat(originalName);
+    const uniqueName = "".concat(Date.now(), "-").concat(crypto3.randomBytes(4).toString("hex"), "-").concat(originalName);
     const storedPath = path2.join(canvasightTemplateAssetsDir(), uniqueName);
     await fsp2.writeFile(storedPath, bytes);
     copied.push({
       ...attachment,
-      id: crypto2.randomUUID(),
+      id: crypto3.randomUUID(),
       originalName,
       storedPath,
       relativePath: "template-assets/".concat(uniqueName),
@@ -19459,7 +19712,7 @@ async function createNodeTemplate(input, options = {}) {
     ...input,
     body,
     attachments,
-    id: "template-".concat(crypto2.randomBytes(8).toString("hex")),
+    id: "template-".concat(crypto3.randomBytes(8).toString("hex")),
     createdAt: nowIso(),
     updatedAt: nowIso()
   });
@@ -19837,7 +20090,7 @@ async function acquireDaemonStartLock() {
   await fsp2.mkdir(canvasightHome(), { recursive: true });
   const deadline = Date.now() + DAEMON_START_LOCK_WAIT_MS;
   while (Date.now() < deadline) {
-    const token = crypto2.randomBytes(12).toString("base64url");
+    const token = crypto3.randomBytes(12).toString("base64url");
     try {
       await fsp2.writeFile(
         canvasightDaemonStartLockPath(),
@@ -19901,7 +20154,7 @@ async function ensureDaemonServer() {
     if (!hasCurrentVersionState) {
       await stopOrphanDaemonProcesses(0, "before_spawn");
     }
-    const token = crypto2.randomBytes(24).toString("base64url");
+    const token = crypto3.randomBytes(24).toString("base64url");
     const launch = await spawnDaemonWithNodeFallback(token);
     try {
       return await waitForDaemon(token);
@@ -19985,7 +20238,7 @@ function normalizeAttachment(value) {
   const managedName = storedPath || relativePath || originalName;
   const mime = normalizedAttachmentMime(managedName, value?.mime);
   return {
-    id: typeof value?.id === "string" && value.id ? value.id : crypto2.randomUUID(),
+    id: typeof value?.id === "string" && value.id ? value.id : crypto3.randomUUID(),
     kind: attachmentKind(managedName, mime),
     source,
     originalName,
@@ -20173,6 +20426,37 @@ async function writeScatterDocument(projectPath, document2) {
   await writeJsonAtomic(scatterPath(projectPath), normalized);
   return normalized;
 }
+function workflowPath(projectPath) {
+  return path2.join(scatterDir(projectPath), "workflow.json");
+}
+async function readWorkflow(filePath) {
+  try {
+    const workflow = JSON.parse(await fsp2.readFile(filePath, "utf8"));
+    if (workflow?.version !== 1 || !Array.isArray(workflow.features) || !Array.isArray(workflow.issues) || !Array.isArray(workflow.tickets) || !Array.isArray(workflow.receipts)) {
+      throw new WorkflowError(500, "Canvasight workflow data is unreadable.", "invalid_workflow_store");
+    }
+    return workflow;
+  } catch (error51) {
+    if (error51?.code !== "ENOENT") throw error51;
+    return { version: 1, revision: 0, features: [], issues: [], tickets: [], receipts: [] };
+  }
+}
+async function mutateProjectWorkflow(projectPath, change, assertBoundProject) {
+  return withProjectWriteLock(projectPath, async () => {
+    const workflow = await readWorkflow(workflowPath(projectPath));
+    assertBoundProject?.();
+    if (updateWorkflow(workflow, change)) {
+      workflow.revision += 1;
+      await writeJsonAtomic(workflowPath(projectPath), workflow);
+    }
+    return workflowSnapshot(workflow);
+  });
+}
+function assertWorkflowProject(session, requestedPath) {
+  if (requestedPath !== void 0 && (typeof requestedPath !== "string" || !requestedPath.trim() || path2.resolve(requestedPath) !== session.projectPath)) {
+    throw new HttpError(409, "Canvasight session project changed. Reload the project before continuing.", "workflow_project_changed");
+  }
+}
 function documentFingerprint(document2) {
   const serialized = JSON.stringify(document2, function fingerprintReplacer(key, value) {
     if (key !== "fileUrl" || typeof value !== "string" || typeof this?.storedPath !== "string" || !this.storedPath) {
@@ -20186,11 +20470,11 @@ function documentFingerprint(document2) {
       return value.replace(/([?&])token=[^&#]*(&?)/, (_match, prefix, suffix) => prefix === "?" && suffix ? "?" : suffix ? "&" : "");
     }
   });
-  return crypto2.createHash("sha256").update(serialized).digest("hex");
+  return crypto3.createHash("sha256").update(serialized).digest("hex");
 }
 async function writeJsonAtomic(targetPath, value) {
   await fsp2.mkdir(path2.dirname(targetPath), { recursive: true });
-  const temporaryPath = path2.join(path2.dirname(targetPath), ".".concat(path2.basename(targetPath), ".").concat(process.pid, ".").concat(crypto2.randomUUID(), ".tmp"));
+  const temporaryPath = path2.join(path2.dirname(targetPath), ".".concat(path2.basename(targetPath), ".").concat(process.pid, ".").concat(crypto3.randomUUID(), ".tmp"));
   try {
     await fsp2.writeFile(temporaryPath, "".concat(JSON.stringify(value, null, 2), "\n"), "utf8");
     await fsp2.rename(temporaryPath, targetPath);
@@ -20289,7 +20573,7 @@ function conflictCopyName(sourceName, language, createdAt, existingNames, copyKi
   return candidate;
 }
 function deterministicUniqueId(prefix, mutationId, sourceId, usedIds) {
-  const digest = crypto2.createHash("sha256").update("".concat(mutationId, ":").concat(sourceId)).digest("hex").slice(0, 12);
+  const digest = crypto3.createHash("sha256").update("".concat(mutationId, ":").concat(sourceId)).digest("hex").slice(0, 12);
   const safeSource = String(sourceId || "item").replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 48);
   let candidate = "".concat(prefix, "-").concat(safeSource, "-").concat(digest);
   let serial = 2;
@@ -20893,12 +21177,12 @@ async function prepareGraphTemplateAssets(args, templates, projectPath) {
         throw new HttpError(400, "Template attachment must be a regular file: ".concat(attachment.originalName), "invalid_template_asset_file");
       }
       const originalName = safeFileName(attachment.originalName);
-      const uniqueName = "".concat(Date.now(), "-").concat(crypto2.randomBytes(4).toString("hex"), "-").concat(originalName);
+      const uniqueName = "".concat(Date.now(), "-").concat(crypto3.randomBytes(4).toString("hex"), "-").concat(originalName);
       const storedPath = path2.join(assetsRoot, uniqueName);
       const mime = normalizedAttachmentMime(originalName, attachment.mime);
       const prepared = normalizeAttachment({
         ...attachment,
-        id: crypto2.randomUUID(),
+        id: crypto3.randomUUID(),
         originalName,
         storedPath,
         relativePath: toRelativeProjectPath(projectPath, storedPath),
@@ -20925,7 +21209,7 @@ async function commitPreparedGraphAssets(entries, referencedPaths) {
         throw new HttpError(400, "Template attachment must remain a regular file: ".concat(path2.basename(entry.sourcePath)), "invalid_template_asset_file");
       }
       await fsp2.mkdir(path2.dirname(entry.storedPath), { recursive: true });
-      const temporaryPath = "".concat(entry.storedPath, ".").concat(process.pid, ".").concat(crypto2.randomBytes(4).toString("hex"), ".tmp");
+      const temporaryPath = "".concat(entry.storedPath, ".").concat(process.pid, ".").concat(crypto3.randomBytes(4).toString("hex"), ".tmp");
       try {
         await fsp2.copyFile(entry.sourcePath, temporaryPath, fs2.constants.COPYFILE_EXCL);
         await fsp2.rename(temporaryPath, entry.storedPath);
@@ -21186,7 +21470,7 @@ function buildScatterPageFromGraph(value, index, args, projectPath, templates = 
     });
   });
   return {
-    id: typeof page.id === "string" && page.id.trim() ? page.id.trim() : "page-".concat(crypto2.randomBytes(5).toString("hex")),
+    id: typeof page.id === "string" && page.id.trim() ? page.id.trim() : "page-".concat(crypto3.randomBytes(5).toString("hex")),
     name: typeof page.name === "string" && page.name.trim() ? page.name.trim() : typeof args?.pageName === "string" && args.pageName.trim() ? args.pageName.trim() : "AI Canvas ".concat(index + 1),
     createdAt: typeof page.createdAt === "string" && page.createdAt ? page.createdAt : now,
     updatedAt: now,
@@ -22014,7 +22298,7 @@ function rememberGraphContext(projectPath, document2, revisionState) {
   const createdAt = Date.now();
   const activePage = cloneJson(activeScatterPage(document2));
   const context = {
-    id: "graph-context-".concat(crypto2.randomUUID()),
+    id: "graph-context-".concat(crypto3.randomUUID()),
     projectKey,
     pageId: activePage.id,
     page: activePage,
@@ -22533,10 +22817,10 @@ function graphContext(projectPath, document2, preferences = defaultPreferences()
   };
 }
 function sessionId() {
-  return "session-".concat(Date.now().toString(36), "-").concat(crypto2.randomBytes(4).toString("hex"));
+  return "session-".concat(Date.now().toString(36), "-").concat(crypto3.randomBytes(4).toString("hex"));
 }
 function openAttemptId() {
-  return "open-".concat(Date.now().toString(36), "-").concat(crypto2.randomBytes(6).toString("hex"));
+  return "open-".concat(Date.now().toString(36), "-").concat(crypto3.randomBytes(6).toString("hex"));
 }
 var lastWidgetBindingIssuedAt = 0;
 function nextWidgetBindingIssuedAt() {
@@ -23294,10 +23578,11 @@ function timeoutRunPayload(sessionIdValue, projectPath = null, threadId = null) 
     attachments: []
   };
 }
-async function enqueueRun(session, payload) {
+async function enqueueRun(session, payload, assertCurrentBinding) {
   const normalized = normalizeRunPayload(session, payload);
   normalized.agentTeam.agentsMd = await ensureAgentTeamAgentsMd(normalized.projectPath, normalized.agentTeam);
   normalized.agentTeam.roster = await ensureAgentTeamRoster(normalized.projectPath, normalized.agentTeam, normalized.agentTeam.agentsMd);
+  assertCurrentBinding?.();
   const sessionWaiterIndex = session.waiters.findIndex((candidate) => waiterMatches(candidate, session, normalized));
   const sessionWaiter = sessionWaiterIndex >= 0 ? session.waiters.splice(sessionWaiterIndex, 1)[0] : null;
   const waiter = sessionWaiter || globalRunWaiters.find((candidate) => waiterMatches(candidate, session, normalized));
@@ -23354,6 +23639,65 @@ async function prepareWidgetRun(session, payload) {
     codexTurn: normalized.codexTurn
   };
   return normalized;
+}
+async function startWorkflowRun(session, input, ticketId, widget) {
+  const projectPath = session.projectPath;
+  const threadId = session.codexThreadId;
+  const threadClaimedAt = session.threadClaimedAt;
+  const openAttemptId2 = session.currentOpenAttemptId;
+  assertWorkflowProject(session, input.projectPath);
+  if (!threadId) {
+    throw new HttpError(409, "Bind this Canvasight session to a Codex task before starting a Ticket.", "workflow_thread_required");
+  }
+  const assertBoundRun = () => {
+    assertWorkflowProject(session, projectPath);
+    if (sessions.get(session.id) !== session || session.codexThreadId !== threadId || session.threadClaimedAt !== threadClaimedAt || widget && session.currentOpenAttemptId !== openAttemptId2) {
+      throw new HttpError(409, "Canvasight task binding changed. Retry from the current task.", "workflow_thread_changed");
+    }
+  };
+  return withProjectWriteLock(projectPath, async () => {
+    const workflow = await readWorkflow(workflowPath(projectPath));
+    assertBoundRun();
+    const { ticket, markdown } = prepareWorkflowTicket(workflow, ticketId, session.language);
+    const payload = {
+      effort: input.effort,
+      markdown,
+      nodeIds: [ticket.id],
+      projectPath,
+      runMode: "node",
+      threadName: "Canvasight Ticket: ".concat(ticket.title)
+    };
+    const prepared = widget ? await prepareWidgetRun(session, payload) : null;
+    if (widget && !["applied_chat", "preflight_degraded_chat"].includes(prepared?.codexNative?.status)) {
+      const reason = prepared?.codexNative?.error || prepared?.codexNative?.reason || "Unknown native delivery state";
+      throw new HttpError(502, "Canvasight Run blocked before sendMessage: ".concat(reason), "codex_mode_not_applied");
+    }
+    assertBoundRun();
+    ticket.status = "in_progress";
+    workflow.revision += 1;
+    await writeJsonAtomic(workflowPath(projectPath), workflow);
+    let run;
+    try {
+      assertBoundRun();
+      run = prepared ?? await enqueueRun(session, payload, assertBoundRun);
+    } catch (error51) {
+      if (error51?.code === "workflow_project_changed" || error51?.code === "workflow_thread_changed") {
+        ticket.status = "todo";
+        workflow.revision += 1;
+        await writeJsonAtomic(workflowPath(projectPath), workflow);
+      }
+      throw error51;
+    }
+    return {
+      status: widget ? "prepared" : "queued",
+      delivery: run.delivery,
+      codexNative: run.codexNative,
+      codexTurn: run.codexTurn,
+      agentTeam: run.agentTeam,
+      markdown,
+      workflow: workflowSnapshot(workflow)
+    };
+  });
 }
 function queuedRunMatchesThread(run, threadId) {
   if (!threadId) return true;
@@ -23542,7 +23886,7 @@ async function saveAttachments(projectPath, files) {
     if (!isObject2(input)) throw new HttpError(400, "attachment input must be an object");
     const originalName = safeFileName(input.name);
     const mime = normalizedAttachmentMime(originalName, input.mime);
-    const uniqueName = "".concat(Date.now(), "-").concat(crypto2.randomBytes(4).toString("hex"), "-").concat(originalName);
+    const uniqueName = "".concat(Date.now(), "-").concat(crypto3.randomBytes(4).toString("hex"), "-").concat(originalName);
     const storedPath = path2.join(assetsDir, uniqueName);
     let bytes;
     if (typeof input.dataBase64 === "string") {
@@ -23554,7 +23898,7 @@ async function saveAttachments(projectPath, files) {
     }
     await fsp2.writeFile(storedPath, bytes);
     saved.push({
-      id: crypto2.randomUUID(),
+      id: crypto3.randomUUID(),
       kind: attachmentKind(originalName, mime),
       source: ["upload", "drop", "paste", "clipboard"].includes(input.source) ? input.source : "upload",
       originalName,
@@ -24539,6 +24883,19 @@ async function handleSessionApi(req, res, url2) {
     sendJson(res, 200, result);
     return true;
   }
+  if (action === "workflow") {
+    const projectPath = session.projectPath;
+    if (req.method === "GET") {
+      sendJson(res, 200, workflowSnapshot(await readWorkflow(workflowPath(projectPath))));
+      return true;
+    }
+    assertMethod(req, "POST");
+    const body = await readJsonBody(req);
+    assertWorkflowProject(session, body?.projectPath);
+    const snapshot = await mutateProjectWorkflow(projectPath, body, () => assertWorkflowProject(session, projectPath));
+    sendJson(res, 200, snapshot);
+    return true;
+  }
   if (action === "attachments") {
     assertMethod(req, "POST");
     const body = await readJsonBody(req);
@@ -24595,6 +24952,7 @@ async function handleSessionApi(req, res, url2) {
   if (action === "run") {
     assertMethod(req, "POST");
     const body = await readJsonBody(req);
+    const ticketId = workflowRunTicketId(body);
     if (body?.deliveryMode === "widget_bridge_prepare") {
       const attempt = requireOpenAttempt(session, requestIdentity.openAttemptId);
       const instance = attempt.instances.get(String(requestIdentity.widgetInstanceId || ""));
@@ -24602,6 +24960,10 @@ async function handleSessionApi(req, res, url2) {
         throw new HttpError(409, "Canvasight Run requires the verified fullscreen widget instance.", "widget_instance_not_ready");
       }
       assertVerifiedFullscreenInstance(attempt, instance);
+      if (ticketId) {
+        sendJson(res, 200, await startWorkflowRun(session, body, ticketId, true));
+        return true;
+      }
       const prepared = await prepareWidgetRun(session, body);
       sendJson(res, 200, {
         status: "prepared",
@@ -24610,6 +24972,10 @@ async function handleSessionApi(req, res, url2) {
         codexTurn: prepared.codexTurn,
         agentTeam: prepared.agentTeam
       });
+      return true;
+    }
+    if (ticketId) {
+      sendJson(res, 200, await startWorkflowRun(session, body, ticketId, false));
       return true;
     }
     const queued = await enqueueRun(session, body);
@@ -24834,6 +25200,14 @@ async function handleHttp(req, res) {
       });
       return;
     }
+    if (url2.pathname === "/api/workflow/draft") {
+      assertDaemonAuthorized(req, url2);
+      assertMethod(req, "POST");
+      const body = await readJsonBody(req);
+      const projectPath = normalizeProjectPath(body?.projectPath);
+      sendJson(res, 200, await mutateProjectWorkflow(projectPath, { action: "stage", feature: body?.feature }));
+      return;
+    }
     if (url2.pathname === "/api/runs/await") {
       assertDaemonAuthorized(req, url2);
       assertMethod(req, "POST");
@@ -24905,10 +25279,12 @@ async function handleHttp(req, res) {
       res.destroy(error51);
       return;
     }
-    const statusCode = error51 instanceof HttpError ? error51.statusCode : 500;
+    const knownError = error51 instanceof HttpError || error51 instanceof WorkflowError;
+    const statusCode = knownError ? error51.statusCode : 500;
     sendJson(res, statusCode, {
       error: error51?.message || "Internal server error",
-      ...error51 instanceof HttpError && error51.code ? { code: error51.code } : {}
+      ...knownError && error51.code ? { code: error51.code } : {},
+      ...error51 instanceof WorkflowError && error51.details ? { details: error51.details } : {}
     });
   }
 }
@@ -25415,6 +25791,19 @@ async function toolListCanvasightSkills(args) {
     result.status === "ok" ? result.count > 0 ? "Canvasight Skills: ".concat(result.count, "/").concat(result.total) : "No enabled Codex Skills matched this node responsibility." : result.advisory?.message || "Codex Skill discovery is unavailable."
   );
 }
+async function toolStageCanvasightFeatureDraft(args) {
+  if (typeof args?.projectPath !== "string" || !path2.isAbsolute(args.projectPath)) {
+    throw new HttpError(400, "An absolute projectPath is required for a feature draft.", "workflow_project_required");
+  }
+  const threadId = optionalThreadId(args?.threadId) || optionalThreadId(process.env.CODEX_THREAD_ID);
+  const projectPath = await resolveSessionProjectPath(args?.projectPath, threadId, { requireThreadProject: Boolean(threadId) });
+  const daemon = await ensureDaemonServer();
+  const workflow = await daemonJson(daemon, "/api/workflow/draft", {
+    method: "POST",
+    body: JSON.stringify({ projectPath, feature: args?.feature })
+  });
+  return toolResult({ projectPath, draft: workflow.draft }, "Feature draft staged for review in the Canvasight work board. No cards have been created yet.");
+}
 async function toolGetCanvasightGraphContext(args) {
   const threadId = optionalThreadId(args?.threadId) || optionalThreadId(process.env.CODEX_THREAD_ID);
   const projectPath = await resolveSessionProjectPath(args?.projectPath, threadId, { requireThreadProject: Boolean(threadId) });
@@ -25736,7 +26125,7 @@ function normalizeFrameworkQuestions(args) {
   return {
     kind: "canvasight.framework-questions",
     schemaVersion: 1,
-    confirmationId: "framework-confirmation-".concat(crypto2.randomUUID()),
+    confirmationId: "framework-confirmation-".concat(crypto3.randomUUID()),
     language: args?.language === "en" ? "en" : "zh",
     title: requiredTrimmedString(args?.title, "title", 240),
     ...optionalTrimmedString(args?.description, "description", 800) ? { description: optionalTrimmedString(args.description, "description", 800) } : {},
@@ -25773,6 +26162,7 @@ async function callTool(name, args) {
   if (name === "list_canvasight_node_templates") return toolListCanvasightNodeTemplates(args || {});
   if (name === "list_canvasight_skills") return toolListCanvasightSkills(args || {});
   if (name === "get_canvasight_node_template") return toolGetCanvasightNodeTemplate(args || {});
+  if (name === "stage_canvasight_feature_draft") return toolStageCanvasightFeatureDraft(args || {});
   if (name === "get_canvasight_graph_context") return toolGetCanvasightGraphContext(args || {});
   if (name === "write_canvasight_graph") return toolWriteCanvasightGraph(args || {});
   if (name === "add_canvasight_generated_images") return toolAddCanvasightGeneratedImages(args || {});
@@ -25961,7 +26351,7 @@ function drainInputBuffer() {
   }
 }
 async function runDaemon() {
-  if (!daemonAuthToken) daemonAuthToken = crypto2.randomBytes(24).toString("base64url");
+  if (!daemonAuthToken) daemonAuthToken = crypto3.randomBytes(24).toString("base64url");
   daemonStartedAt = nowIso();
   await ensureHttpServer();
 }

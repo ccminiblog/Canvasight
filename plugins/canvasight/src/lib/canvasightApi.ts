@@ -1,3 +1,4 @@
+import type { WorkflowChange, WorkflowSnapshot } from "../domain/projectWorkflow";
 import { nodeTemplateLimit } from "../../shared/types";
 import type {
   AgentTeamRunConfig,
@@ -49,10 +50,13 @@ export interface RunPayload {
   runMode: RunMode;
   sessionId: string;
   threadName: string;
+  workflowTicketId?: string;
 }
 
 export interface RunResponse {
   status: "prepared" | "queued" | "sent";
+  markdown?: string;
+  workflow?: WorkflowSnapshot;
   delivery?: {
     status: "awaited" | "prepared" | "queued" | "sent";
     reason?: string;
@@ -100,6 +104,13 @@ export interface RunResponse {
     turnId?: string | null;
   };
   agentTeam?: AgentTeamRunConfig;
+}
+
+export class WorkflowDeliveryUnknownError extends Error {
+  constructor() {
+    super("The ticket is reserved, but delivery to Codex is unconfirmed.");
+    this.name = "WorkflowDeliveryUnknownError";
+  }
 }
 
 export interface CanvasightBridgeDiagnostics {
@@ -831,14 +842,21 @@ function normalizeChatRunPayload(payload: RunPayload): RunPayload {
 async function runCanvasightNodeThroughWidget(payload: RunPayload): Promise<RunResponse> {
   const chatPayload = normalizeChatRunPayload(payload);
   const directRun = (window as CanvasightWindow).canvasightMcp?.runCanvasightNode;
-  if (typeof directRun === "function") return directRun(chatPayload);
+  if (!chatPayload.workflowTicketId && typeof directRun === "function") return directRun(chatPayload);
   if (!canAttemptWidgetFollowUp()) throw bridgeNotReadyError();
   const preparedRun = await canvasightApi.prepareWidgetRun(chatPayload);
   assertPreparedWidgetRun(chatPayload, preparedRun);
-  await sendWidgetFollowUpMessage({
-    prompt: chatPayload.markdown,
-    content: [{ type: "text", text: chatPayload.markdown }]
-  });
+  const markdown = chatPayload.workflowTicketId ? preparedRun.markdown : chatPayload.markdown;
+  if (!markdown?.trim()) throw new Error("Canvasight did not return an approved ticket to run.");
+  try {
+    await sendWidgetFollowUpMessage({
+      prompt: markdown,
+      content: [{ type: "text", text: markdown }]
+    });
+  } catch (error) {
+    if (!chatPayload.workflowTicketId) throw error;
+    throw new WorkflowDeliveryUnknownError();
+  }
   return {
     ...preparedRun,
     status: "sent",
@@ -1015,6 +1033,44 @@ export const canvasightApi = {
       method: "POST",
       body: JSON.stringify({ attachments, markdown, title })
     });
+  },
+
+  getWorkflow(): Promise<WorkflowSnapshot> {
+    return requestSessionJson<WorkflowSnapshot>("/workflow");
+  },
+
+  changeWorkflow(projectPath: string, change: WorkflowChange): Promise<WorkflowSnapshot> {
+    return requestSessionJson<WorkflowSnapshot>("/workflow", {
+      method: "POST",
+      body: JSON.stringify({ ...change, projectPath })
+    });
+  },
+
+  startWorkflowTicket(projectPath: string, ticketId: string): Promise<RunResponse> {
+    const payload: RunPayload = {
+      workflowTicketId: ticketId,
+      projectPath,
+      sessionId: this.sessionId,
+      runMode: "node",
+      nodeIds: [ticketId],
+      markdown: "",
+      attachments: [],
+      imagePaths: [],
+      effort: "medium",
+      threadName: "Canvasight Ticket",
+      agentTeam: {
+        enabled: false,
+        skillName: "canvasight-agent-team",
+        recommendedRoles: [],
+        reportProtocol: {
+          root: "agent-reports",
+          roster: "ROSTER.md",
+          schema: "references/agent-team-schema.json",
+          statuses: ["open", "assigned", "blocked", "resolved", "archived"]
+        }
+      }
+    };
+    return isNativeWidgetShell() ? this.runCanvasightNode(payload) : this.run(payload);
   },
 
   run(payload: RunPayload): Promise<RunResponse> {

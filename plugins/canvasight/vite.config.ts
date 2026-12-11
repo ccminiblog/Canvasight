@@ -614,6 +614,19 @@ function canvasightDevApiPlugin() {
             sendJson(res, 200, opened);
             return;
           }
+          if (action === "workflow" || (action === "run" && Object.hasOwn(body, "workflowTicketId"))) {
+            const { daemon, sessionId } = action === "run"
+              ? await ensureDevDaemonSession(session)
+              : await ensureDevProjectSession(session, session.projectPath);
+            const method = req.method === "GET" ? "GET" : req.method || "POST";
+            const upstream = await fetch(new URL(`/api/sessions/${encodeURIComponent(sessionId)}/${action}`, daemon.origin), {
+              method,
+              headers: daemonHeaders(daemon, { "content-type": "application/json" }),
+              ...(method === "GET" ? {} : { body: JSON.stringify(body) })
+            });
+            sendJson(res, upstream.status, await upstream.json());
+            return;
+          }
           const previousProjectPath = session.projectPath;
           const projectPath = normalizedProjectPath(body.projectPath, session.projectPath);
           session.projectPath = projectPath;

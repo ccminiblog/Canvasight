@@ -338,6 +338,59 @@ export function createToolCatalog({
       outputSchema: canvasightGraphContextOutputSchema
     },
     {
+      name: "stage_canvasight_feature_draft",
+      description: "Convert a user-described feature into a reviewable Canvasight Feature, Issue and Ticket draft. Keep each Issue independently verifiable and each Ticket concrete, with acceptance criteria. Use unique Ticket keys throughout the draft and put only real prerequisites in dependsOn. The user must review and confirm the staged draft in the Work Board before it creates cards.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          projectPath: { type: "string", description: "Absolute local project path for the user-visible canvas." },
+          threadId: { type: "string", description: "Optional current Codex task id." },
+          feature: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              description: { type: "string" },
+              issues: {
+                type: "array",
+                minItems: 1,
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    description: { type: "string" },
+                    tickets: {
+                      type: "array",
+                      minItems: 1,
+                      items: {
+                        type: "object",
+                        properties: {
+                          key: { type: "string", description: "Unique key for this Ticket within the entire feature draft." },
+                          title: { type: "string" },
+                          description: { type: "string" },
+                          acceptance: { type: "string" },
+                          dependsOn: { type: "array", items: { type: "string" }, description: "Prerequisite Ticket keys within the draft or existing Ticket IDs in this project." }
+                        },
+                        required: ["key", "title", "description", "acceptance"],
+                        additionalProperties: false
+                      }
+                    }
+                  },
+                  required: ["title", "description", "tickets"],
+                  additionalProperties: false
+                }
+              }
+            },
+            required: ["title", "description", "issues"],
+            additionalProperties: false
+          }
+        },
+        required: ["projectPath", "feature"],
+        additionalProperties: false
+      },
+      outputSchema: looseObjectOutputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    },
+    {
       name: "write_canvasight_graph",
       description:
         "Write Pages, Markdown Task Nodes, managed Asset Nodes, single-level Groups, membership, and semantic Edges into a project's .scatter/scatter.json so Codex or another AI can create an editable Canvasight graph. New inline Task attachments are forbidden. Image, SVG, video, and ordinary files share one Asset shape whose presentation is inferred from a server-validated managed file. Group membership uses parentId rather than Edges; legacy attachment promotion is a context-bound Task-to-Asset operation. Prefer this when Canvasight is active and a later user request is medium, complex, multi-step, architectural, product-planning, article-mapping, or otherwise benefits from decomposition before direct execution. Saved global Task templates may be reused through templateId or templateQuery; legacy template attachments are copied into project Assets instead of restored inline.",

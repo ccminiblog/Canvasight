@@ -34,6 +34,12 @@ Canvasight 以 [MIT License](LICENSE) 开源，Copyright (c) 2026 Niall Young。
 - 可选地在 Run Markdown 中加入 Agent Team 协作协议：以 `ROSTER.md` 恢复角色席位、以版本化报告维护唯一 owner 与验证证据，并从报告派生 `agent-reports/QUEUE.md`。
 - 在节点正文输入 `$` 搜索当前项目启用的 Skill；也可让专业 Skill 主导一次画布内容生成，或在显式开启后让 AI 为职责明确的节点选择 Skill。
 
+### 功能树与看板（开发分支）
+
+在工作区点击「工作流」。在 Codex 对话里描述一个功能并要求拆成 Issue 和 Ticket，或在原生面板内点击「请 Codex 拆分」。编辑草稿和前置关系，确认后生成卡片。功能树与看板共享 Ticket 状态，项目工作流保存在 `.scatter/workflow.json`。
+
+开始只提交所选 Ticket。前置 Ticket 全部通过人工验收后，下游才可以开始。提交验收时填写验证结果，退回后重新提交。网页模式使用 Canvasight 现有的浏览器 Run 队列，绑定 Codex 任务后由 `await_canvasight_run` 接收。
+
 ### 基础用法
 
 1. **安装插件。** 复制下面这句话，粘贴并发送给 Codex：

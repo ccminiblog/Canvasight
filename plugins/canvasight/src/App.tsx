@@ -110,6 +110,7 @@ import {
   type CanvasTool
 } from "./components/CanvasToolbars";
 import { RightDrawer } from "./components/RightDrawer";
+import { ProjectWorkflow } from "./components/ProjectWorkflow";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StartupFailurePanel } from "./components/StartupFailurePanel";
 import { WorkspaceStartupSkeleton } from "./components/WorkspaceStartupSkeleton";
@@ -255,6 +256,8 @@ function setTemplateDragImage(event: DragEvent<HTMLElement>, template: NodeTempl
 
 function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWorkspaceProps): ReactElement {
   const { language, t } = useI18n();
+  const [workflowProjectPath, setWorkflowProjectPath] = useState<string | null>(null);
+  const workflowEntryRef = useRef<HTMLButtonElement | null>(null);
   const {
     canRedo,
     canUndo,
@@ -424,6 +427,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
   const markdownNode = useMemo(() => semanticNodes.find((node) => node.id === markdownNodeId) ?? null, [markdownNodeId, semanticNodes]);
   const activePage = useMemo(() => pages.find((page) => page.id === activePageId) ?? pages[0] ?? null, [activePageId, pages]);
   const activePageName = activePage?.name ?? t("page.untitled");
+  const workflowVisible = Boolean(project && project.path === workflowProjectPath);
   const canToggleMarkdown = Boolean(project && (selectedNode || markdownNode || drawer === "markdown"));
   const canRun = Boolean(project && selectedNode && (
     selectedNode.type === "task"
@@ -2016,17 +2020,18 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
 
   useEffect(() => {
     function handleCopy(event: ClipboardEvent): void {
-      if (!project || event.defaultPrevented || isEditableTarget(event.target)) return;
+      if (workflowVisible || !project || event.defaultPrevented || isEditableTarget(event.target)) return;
       if (!copySelectedNodes(event.clipboardData)) return;
       event.preventDefault();
     }
 
     window.addEventListener("copy", handleCopy, true);
     return () => window.removeEventListener("copy", handleCopy, true);
-  }, [copySelectedNodes, project]);
+  }, [copySelectedNodes, project, workflowVisible]);
 
   useEffect(() => {
     function handlePaste(event: ClipboardEvent): void {
+      if (workflowVisible) return;
       if (!project || event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
       if (!isEditableTarget(target)) {
@@ -2063,7 +2068,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
 
     window.addEventListener("paste", handlePaste, true);
     return () => window.removeEventListener("paste", handlePaste, true);
-  }, [createAssetNodes, getVisibleCanvasCenterPosition, nodes, pasteCanvasClipboard, project]);
+  }, [createAssetNodes, getVisibleCanvasCenterPosition, nodes, pasteCanvasClipboard, project, workflowVisible]);
 
   const runNode = useCallback(
     async (nodeId: string, _mode: RunMode = "flow") => {
@@ -2455,6 +2460,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
     }
 
     function handleKeyDown(event: KeyboardEvent): void {
+      if (workflowVisible) return;
       const targetIsEditable = isEditableTarget(event.target);
       const targetIsKeyboardInteractive = isKeyboardInteractiveTarget(event.target);
       const targetNodeId = nodeIdFromElementTarget(event.target);
@@ -2559,6 +2565,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
 
     function handleKeyUp(event: KeyboardEvent): void {
       if (!isSpaceKey(event) || isKeyboardInteractiveTarget(event.target)) return;
+      if (workflowVisible) return;
       event.preventDefault();
       setSpacePanActive(false);
     }
@@ -2575,7 +2582,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", resetSpacePan);
     };
-  }, [addNode, copySelectedNodes, deleteSelectedNodes, fitCanvas, groupSelectedNodes, project, redo, runActiveNode, selectedNodes, toggleMarkdownDrawer, toggleTasksDrawer, toggleTemplatesDrawer, undo, ungroupSelection]);
+  }, [workflowVisible, addNode, copySelectedNodes, deleteSelectedNodes, fitCanvas, groupSelectedNodes, project, redo, runActiveNode, selectedNodes, toggleMarkdownDrawer, toggleTasksDrawer, toggleTemplatesDrawer, undo, ungroupSelection]);
 
   return (
     <CanvasActionsProvider actions={canvasActions}>
@@ -2638,11 +2645,12 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
         <section
           ref={canvasShellRef}
           className={`canvas-shell ${isConnecting ? "is-connecting" : ""} ${connectionPreview ? "has-connection-preview" : ""}`}
-          onDrop={handleCanvasDrop}
-          onDragOver={handleCanvasDragOver}
+          onDrop={workflowVisible ? undefined : handleCanvasDrop}
+          onDragOver={workflowVisible ? undefined : handleCanvasDragOver}
         >
           {project ? (
             <>
+              <div className="workflow-canvas-content" inert={workflowVisible}>
               <div className="canvas-page-toolbar" aria-label={t("page.toolbar")}>
                 {renamingPage ? (
                   <input
@@ -2736,6 +2744,11 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
                     </RadixDropdownMenu.Content>
                   </RadixDropdownMenu.Portal>
                 </RadixDropdownMenu.Root>
+                <button ref={workflowEntryRef} className="workflow-entry" type="button" onClick={() => {
+                  setDrawer(null);
+                  setSpacePanActive(false);
+                  setWorkflowProjectPath(project.path);
+                }}>{language === "zh" ? "工作流" : "Workflow"}</button>
               </div>
               <CanvasFlowSurface
                 nodes={renderedNodes}
@@ -2795,6 +2808,13 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
                 t={t}
                 viewportZoom={viewportZoom}
               />
+              </div>
+              {workflowVisible && (
+                <ProjectWorkflow key={project.path} projectName={project.name} projectPath={project.path} onClose={() => {
+                  setWorkflowProjectPath(null);
+                  requestAnimationFrame(() => workflowEntryRef.current?.focus());
+                }} />
+              )}
             </>
           ) : (
             <div className="empty-workspace canvasight-empty">

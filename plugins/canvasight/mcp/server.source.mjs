@@ -25,6 +25,13 @@ import {
   sameValue
 } from "./domain/concurrent-document.mjs";
 import { createToolCatalog } from "./domain/tool-catalog.mjs";
+import {
+  prepareWorkflowTicket,
+  updateWorkflow,
+  WorkflowError,
+  workflowRunTicketId,
+  workflowSnapshot
+} from "./domain/workflow.mjs";
 import { createGeneratedImageWriter } from "./infrastructure/generated-images.mjs";
 
 const SERVER_NAME = "canvasight";
@@ -1918,6 +1925,41 @@ async function writeScatterDocument(projectPath, document) {
   }
   await writeJsonAtomic(scatterPath(projectPath), normalized);
   return normalized;
+}
+
+function workflowPath(projectPath) {
+  return path.join(scatterDir(projectPath), "workflow.json");
+}
+
+async function readWorkflow(filePath) {
+  try {
+    const workflow = JSON.parse(await fsp.readFile(filePath, "utf8"));
+    if (workflow?.version !== 1 || !Array.isArray(workflow.features) || !Array.isArray(workflow.issues) || !Array.isArray(workflow.tickets) || !Array.isArray(workflow.receipts)) {
+      throw new WorkflowError(500, "Canvasight workflow data is unreadable.", "invalid_workflow_store");
+    }
+    return workflow;
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    return { version: 1, revision: 0, features: [], issues: [], tickets: [], receipts: [] };
+  }
+}
+
+async function mutateProjectWorkflow(projectPath, change, assertBoundProject) {
+  return withProjectWriteLock(projectPath, async () => {
+    const workflow = await readWorkflow(workflowPath(projectPath));
+    assertBoundProject?.();
+    if (updateWorkflow(workflow, change)) {
+      workflow.revision += 1;
+      await writeJsonAtomic(workflowPath(projectPath), workflow);
+    }
+    return workflowSnapshot(workflow);
+  });
+}
+
+function assertWorkflowProject(session, requestedPath) {
+  if (requestedPath !== undefined && (typeof requestedPath !== "string" || !requestedPath.trim() || path.resolve(requestedPath) !== session.projectPath)) {
+    throw new HttpError(409, "Canvasight session project changed. Reload the project before continuing.", "workflow_project_changed");
+  }
 }
 
 function documentFingerprint(document) {
@@ -5392,10 +5434,11 @@ function timeoutRunPayload(sessionIdValue, projectPath = null, threadId = null) 
   };
 }
 
-async function enqueueRun(session, payload) {
+async function enqueueRun(session, payload, assertCurrentBinding) {
   const normalized = normalizeRunPayload(session, payload);
   normalized.agentTeam.agentsMd = await ensureAgentTeamAgentsMd(normalized.projectPath, normalized.agentTeam);
   normalized.agentTeam.roster = await ensureAgentTeamRoster(normalized.projectPath, normalized.agentTeam, normalized.agentTeam.agentsMd);
+  assertCurrentBinding?.();
   const sessionWaiterIndex = session.waiters.findIndex((candidate) => waiterMatches(candidate, session, normalized));
   const sessionWaiter = sessionWaiterIndex >= 0 ? session.waiters.splice(sessionWaiterIndex, 1)[0] : null;
   const waiter = sessionWaiter || globalRunWaiters.find((candidate) => waiterMatches(candidate, session, normalized));
@@ -5453,6 +5496,68 @@ async function prepareWidgetRun(session, payload) {
     codexTurn: normalized.codexTurn
   };
   return normalized;
+}
+
+async function startWorkflowRun(session, input, ticketId, widget) {
+  const projectPath = session.projectPath;
+  const threadId = session.codexThreadId;
+  const threadClaimedAt = session.threadClaimedAt;
+  const openAttemptId = session.currentOpenAttemptId;
+  assertWorkflowProject(session, input.projectPath);
+  if (!threadId) {
+    throw new HttpError(409, "Bind this Canvasight session to a Codex task before starting a Ticket.", "workflow_thread_required");
+  }
+  const assertBoundRun = () => {
+    assertWorkflowProject(session, projectPath);
+    if (sessions.get(session.id) !== session || session.codexThreadId !== threadId ||
+        session.threadClaimedAt !== threadClaimedAt || (widget && session.currentOpenAttemptId !== openAttemptId)) {
+      throw new HttpError(409, "Canvasight task binding changed. Retry from the current task.", "workflow_thread_changed");
+    }
+  };
+  return withProjectWriteLock(projectPath, async () => {
+    const workflow = await readWorkflow(workflowPath(projectPath));
+    assertBoundRun();
+    const { ticket, markdown } = prepareWorkflowTicket(workflow, ticketId, session.language);
+    const payload = {
+      effort: input.effort,
+      markdown,
+      nodeIds: [ticket.id],
+      projectPath,
+      runMode: "node",
+      threadName: `Canvasight Ticket: ${ticket.title}`
+    };
+    const prepared = widget ? await prepareWidgetRun(session, payload) : null;
+    if (widget && !["applied_chat", "preflight_degraded_chat"].includes(prepared?.codexNative?.status)) {
+      const reason = prepared?.codexNative?.error || prepared?.codexNative?.reason || "Unknown native delivery state";
+      throw new HttpError(502, `Canvasight Run blocked before sendMessage: ${reason}`, "codex_mode_not_applied");
+    }
+    assertBoundRun();
+    ticket.status = "in_progress";
+    workflow.revision += 1;
+    await writeJsonAtomic(workflowPath(projectPath), workflow);
+    let run;
+    try {
+      assertBoundRun();
+      run = prepared ?? await enqueueRun(session, payload, assertBoundRun);
+    } catch (error) {
+      if (error?.code === "workflow_project_changed" || error?.code === "workflow_thread_changed") {
+        // No native prompt or browser queue entry exists at either binding check.
+        ticket.status = "todo";
+        workflow.revision += 1;
+        await writeJsonAtomic(workflowPath(projectPath), workflow);
+      }
+      throw error;
+    }
+    return {
+      status: widget ? "prepared" : "queued",
+      delivery: run.delivery,
+      codexNative: run.codexNative,
+      codexTurn: run.codexTurn,
+      agentTeam: run.agentTeam,
+      markdown,
+      workflow: workflowSnapshot(workflow)
+    };
+  });
 }
 
 function queuedRunMatchesThread(run, threadId) {
@@ -6895,6 +7000,20 @@ async function handleSessionApi(req, res, url) {
     return true;
   }
 
+  if (action === "workflow") {
+    const projectPath = session.projectPath;
+    if (req.method === "GET") {
+      sendJson(res, 200, workflowSnapshot(await readWorkflow(workflowPath(projectPath))));
+      return true;
+    }
+    assertMethod(req, "POST");
+    const body = await readJsonBody(req);
+    assertWorkflowProject(session, body?.projectPath);
+    const snapshot = await mutateProjectWorkflow(projectPath, body, () => assertWorkflowProject(session, projectPath));
+    sendJson(res, 200, snapshot);
+    return true;
+  }
+
   if (action === "attachments") {
     assertMethod(req, "POST");
     const body = await readJsonBody(req);
@@ -6954,6 +7073,7 @@ async function handleSessionApi(req, res, url) {
   if (action === "run") {
     assertMethod(req, "POST");
     const body = await readJsonBody(req);
+    const ticketId = workflowRunTicketId(body);
     if (body?.deliveryMode === "widget_bridge_prepare") {
       const attempt = requireOpenAttempt(session, requestIdentity.openAttemptId);
       const instance = attempt.instances.get(String(requestIdentity.widgetInstanceId || ""));
@@ -6961,6 +7081,10 @@ async function handleSessionApi(req, res, url) {
         throw new HttpError(409, "Canvasight Run requires the verified fullscreen widget instance.", "widget_instance_not_ready");
       }
       assertVerifiedFullscreenInstance(attempt, instance);
+      if (ticketId) {
+        sendJson(res, 200, await startWorkflowRun(session, body, ticketId, true));
+        return true;
+      }
       const prepared = await prepareWidgetRun(session, body);
       sendJson(res, 200, {
         status: "prepared",
@@ -6969,6 +7093,10 @@ async function handleSessionApi(req, res, url) {
         codexTurn: prepared.codexTurn,
         agentTeam: prepared.agentTeam
       });
+      return true;
+    }
+    if (ticketId) {
+      sendJson(res, 200, await startWorkflowRun(session, body, ticketId, false));
       return true;
     }
     const queued = await enqueueRun(session, body);
@@ -7212,6 +7340,15 @@ async function handleHttp(req, res) {
       return;
     }
 
+    if (url.pathname === "/api/workflow/draft") {
+      assertDaemonAuthorized(req, url);
+      assertMethod(req, "POST");
+      const body = await readJsonBody(req);
+      const projectPath = normalizeProjectPath(body?.projectPath);
+      sendJson(res, 200, await mutateProjectWorkflow(projectPath, { action: "stage", feature: body?.feature }));
+      return;
+    }
+
     if (url.pathname === "/api/runs/await") {
       assertDaemonAuthorized(req, url);
       assertMethod(req, "POST");
@@ -7288,10 +7425,12 @@ async function handleHttp(req, res) {
       res.destroy(error);
       return;
     }
-    const statusCode = error instanceof HttpError ? error.statusCode : 500;
+    const knownError = error instanceof HttpError || error instanceof WorkflowError;
+    const statusCode = knownError ? error.statusCode : 500;
     sendJson(res, statusCode, {
       error: error?.message || "Internal server error",
-      ...(error instanceof HttpError && error.code ? { code: error.code } : {})
+      ...(knownError && error.code ? { code: error.code } : {}),
+      ...(error instanceof WorkflowError && error.details ? { details: error.details } : {})
     });
   }
 }
@@ -7839,6 +7978,20 @@ async function toolListCanvasightSkills(args) {
   );
 }
 
+async function toolStageCanvasightFeatureDraft(args) {
+  if (typeof args?.projectPath !== "string" || !path.isAbsolute(args.projectPath)) {
+    throw new HttpError(400, "An absolute projectPath is required for a feature draft.", "workflow_project_required");
+  }
+  const threadId = optionalThreadId(args?.threadId) || optionalThreadId(process.env.CODEX_THREAD_ID);
+  const projectPath = await resolveSessionProjectPath(args?.projectPath, threadId, { requireThreadProject: Boolean(threadId) });
+  const daemon = await ensureDaemonServer();
+  const workflow = await daemonJson(daemon, "/api/workflow/draft", {
+    method: "POST",
+    body: JSON.stringify({ projectPath, feature: args?.feature })
+  });
+  return toolResult({ projectPath, draft: workflow.draft }, "Feature draft staged for review in the Canvasight work board. No cards have been created yet.");
+}
+
 async function toolGetCanvasightGraphContext(args) {
   const threadId = optionalThreadId(args?.threadId) || optionalThreadId(process.env.CODEX_THREAD_ID);
   const projectPath = await resolveSessionProjectPath(args?.projectPath, threadId, { requireThreadProject: Boolean(threadId) });
@@ -8231,6 +8384,7 @@ async function callTool(name, args) {
   if (name === "list_canvasight_node_templates") return toolListCanvasightNodeTemplates(args || {});
   if (name === "list_canvasight_skills") return toolListCanvasightSkills(args || {});
   if (name === "get_canvasight_node_template") return toolGetCanvasightNodeTemplate(args || {});
+  if (name === "stage_canvasight_feature_draft") return toolStageCanvasightFeatureDraft(args || {});
   if (name === "get_canvasight_graph_context") return toolGetCanvasightGraphContext(args || {});
   if (name === "write_canvasight_graph") return toolWriteCanvasightGraph(args || {});
   if (name === "add_canvasight_generated_images") return toolAddCanvasightGeneratedImages(args || {});

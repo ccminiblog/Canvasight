@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { setTimeout as wait } from "node:timers/promises";
+import test from "node:test";
+
+const pluginRoot = path.join(import.meta.dirname, "..");
+const entry = path.join(pluginRoot, "mcp", process.env.CANVASIGHT_WORKFLOW_TEST_SOURCE === "1" ? "server.source.mjs" : "server.mjs");
+
+const card = (title) => ({ title, description: `Deliver ${title}.` });
+const ticket = (key, title, dependsOn = []) => ({ ...card(title), key, acceptance: `Verify ${title}.`, dependsOn });
+const feature = {
+  ...card("Project creation"),
+  issues: [
+    { ...card("Server"), tickets: [ticket("A", "Project API")] },
+    { ...card("Client"), tickets: [ticket("B", "Creation form"), ticket("C", "Integration", ["A", "B"])] }
+  ]
+};
+
+async function harness() {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "canvasight-workflow-"));
+  const canvasightHome = path.join(root, "canvasight-home");
+  const fakeCodex = path.join(root, "fake-codex.mjs");
+  const projectPath = path.join(root, "project");
+  const otherProjectPath = path.join(root, "other-project");
+  await fsp.mkdir(projectPath);
+  await fsp.mkdir(otherProjectPath);
+  await fsp.writeFile(fakeCodex, `
+import {createInterface} from 'node:readline';
+createInterface({input: process.stdin}).on('line', (line) => {
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  const response = {jsonrpc: '2.0', id: message.id, result: {model: 'workflow-test-model'}};
+  if (message.params?.threadId === 'fail-preflight') {
+    delete response.result;
+    response.error = {code: -32000, message: 'Synthetic preflight rejection'};
+  }
+  console.log(JSON.stringify(response));
+});
+`);
+  const env = {
+    ...process.env,
+    CODEX_THREAD_ID: "",
+    CANVASIGHT_HOME: canvasightHome,
+    CANVASIGHT_DAEMON_TOKEN: "isolated-workflow-test",
+    CANVASIGHT_CODEX_NATIVE: "1",
+    CANVASIGHT_CODEX_BIN: process.execPath,
+    CANVASIGHT_CODEX_APP_SERVER_ARGS: fakeCodex,
+    CANVASIGHT_CODEX_NATIVE_TIMEOUT_MS: "3000"
+  };
+  let daemon;
+  let state;
+
+  async function startDaemon() {
+    daemon = spawn(process.execPath, [entry, "--daemon"], { cwd: pluginRoot, env, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    daemon.stderr.setEncoding("utf8");
+    daemon.stderr.on("data", (value) => { stderr += value; });
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (daemon.exitCode !== null) break;
+      try {
+        const candidate = JSON.parse(await fsp.readFile(path.join(canvasightHome, "daemon.json"), "utf8"));
+        if (candidate.pid === daemon.pid && (await fetch(`${candidate.origin}/api/health`)).ok) {
+          state = candidate;
+          return;
+        }
+      } catch {
+        // The daemon publishes its address after startup.
+      }
+      await wait(35);
+    }
+    throw new Error(`Workflow test daemon did not start: ${stderr}`);
+  }
+
+  async function stopDaemon() {
+    if (!daemon || daemon.exitCode !== null || daemon.signalCode !== null) return;
+    const done = once(daemon, "exit");
+    daemon.kill("SIGTERM");
+    await done;
+  }
+
+  async function request(route, body, expectedStatus = 200, headers = {}) {
+    const response = await fetch(`${state.origin}${route}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "x-canvasight-token": state.token, "content-type": "application/json", ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    });
+    const data = await response.json();
+    if (expectedStatus !== null) assert.equal(response.status, expectedStatus, JSON.stringify(data));
+    return expectedStatus === null ? { status: response.status, data } : data;
+  }
+
+  async function openSession(threadId = "workflow-test-thread", targetDisplayMode) {
+    const opened = await request("/api/sessions", { projectPath, threadId, targetDisplayMode, language: "en" });
+    const rootRoute = `/api/sessions/${opened.session.sessionId}`;
+    return { ...opened, rootRoute, run: `${rootRoute}/run`, workflow: `${rootRoute}/workflow` };
+  }
+
+  async function stageThroughMcp(draft) {
+    const payload = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "workflow-smoke", version: "1" } } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "stage_canvasight_feature_draft", arguments: { projectPath, feature: draft } } }
+    ];
+    return new Promise((resolve, reject) => {
+      const child = execFile(process.execPath, [entry], { cwd: pluginRoot, env, timeout: 7000 }, (error, stdout) => {
+        if (error) return reject(error);
+        try {
+          const messages = stdout.trim().split("\n").map(JSON.parse);
+          assert.equal(messages.find(({ id }) => id === 2).result.tools.some(({ name }) => name === "stage_canvasight_feature_draft"), true);
+          const result = messages.find(({ id }) => id === 3).result;
+          assert.equal(result.isError, undefined, JSON.stringify(result));
+          resolve(result.structuredContent.draft);
+        } catch (failure) {
+          reject(failure);
+        }
+      });
+      child.stdin.end(`${payload.map((message) => JSON.stringify(message)).join("\n")}\n`);
+    });
+  }
+
+  return { root, projectPath, otherProjectPath, request, openSession, stageThroughMcp, startDaemon, stopDaemon };
+}
+
+async function readyWidget(h, session) {
+  const identity = {
+    openAttemptId: session.session.openAttempt.openAttemptId,
+    widgetInstanceId: "workflow-test-fullscreen",
+    threadId: session.session.codexThreadId,
+    displayMode: "fullscreen",
+    reactMounted: true
+  };
+  const headers = {
+    "x-canvasight-open-attempt-id": identity.openAttemptId,
+    "x-canvasight-widget-instance-id": identity.widgetInstanceId,
+    "x-canvasight-thread-id": identity.threadId,
+    "x-canvasight-display-mode": identity.displayMode,
+    "x-canvasight-react-mounted": "true"
+  };
+  const result = await h.request(`${session.rootRoute}/widget-ready`, {
+    ...identity,
+    status: "ready",
+    projectHydrated: true,
+    canvasRendered: true,
+    canvasVisible: true,
+    canvasWidth: 1200,
+    canvasHeight: 800
+  }, 200, headers);
+  assert.equal(result.verified, true);
+  return headers;
+}
+
+test("feature review, project isolation, and guarded serial/parallel Ticket starts", { timeout: 30_000 }, async () => {
+  const h = await harness();
+  try {
+    await h.startDaemon();
+    const first = await h.openSession();
+    const second = await h.openSession("workflow-second-thread");
+    const original = await h.request(first.workflow);
+    assert.deepEqual(original, { features: [], issues: [], tickets: [], revision: 0 });
+    const originalGraph = first.document;
+
+    const staged = await h.stageThroughMcp(feature);
+    assert.deepEqual((await h.request(first.workflow)).draft, staged);
+    assert.equal((await h.request(first.workflow)).features.length, 0);
+    assert.deepEqual(await h.stageThroughMcp(feature), staged);
+    await h.request(first.workflow, { action: "discard", requestId: staged.requestId });
+    assert.equal((await h.request(first.workflow, { action: "commit", ...staged }, 409)).code, "workflow_draft_changed");
+    assert.equal((await h.request(first.workflow)).features.length, 0);
+
+    const drafts = [
+      ["invalid-reference", [ticket("X", "Unknown", ["missing"]) ]],
+      ["self-reference", [ticket("X", "Self", ["X"]) ]],
+      ["cyclic", [ticket("X", "First", ["Y"]), ticket("Y", "Second", ["X"]) ]],
+      ["duplicate", [ticket("X", "First"), ticket("X", "Second") ]]
+    ];
+    for (const [requestId, tickets] of drafts) {
+      const before = await h.request(first.workflow);
+      assert.equal((await h.request(first.workflow, { action: "commit", requestId, feature: { ...card(requestId), issues: [{ ...card("Malformed"), tickets }] } }, 400)).code, "invalid_workflow_input");
+      assert.deepEqual(await h.request(first.workflow), before);
+    }
+
+    const review = await h.stageThroughMcp(feature);
+    const commit = { action: "commit", requestId: review.requestId, feature: { ...review.feature, title: "Reviewed project creation" } };
+    assert.equal((await h.request(first.workflow, { ...commit, projectPath: h.otherProjectPath }, 409)).code, "workflow_project_changed");
+    const created = await h.request(first.workflow, commit);
+    assert.equal(created.features.length, 1);
+    assert.equal(created.issues.length, 2);
+    assert.equal(created.tickets.length, 3);
+    assert.equal(created.draft, undefined);
+    assert.equal(created.features[0].title, "Reviewed project creation");
+    assert.deepEqual(await h.request(second.workflow, commit), created);
+    assert.equal((await h.request(first.workflow, { ...commit, feature }, 409)).code, "workflow_request_reused");
+    const [a, b, c] = created.tickets;
+    assert.deepEqual(c.dependsOn, [a.id, b.id]);
+    const start = (workflowTicketId, extra = {}) => ({ workflowTicketId, projectPath: h.projectPath, ...extra });
+    const blocked = await h.request(first.run, start(c.id), 409);
+    assert.equal(blocked.code, "workflow_ticket_blocked");
+    assert.deepEqual(blocked.details.blockers.map(({ id }) => id), [a.id, b.id]);
+    assert.deepEqual(await h.request(first.workflow), created);
+    assert.equal((await h.request(first.run, { nodeIds: [c.id], markdown: "Override" }, 400)).code, "invalid_workflow_input");
+    assert.equal((await h.request(first.run, start(a.id, { projectPath: h.otherProjectPath }), 409)).code, "workflow_project_changed");
+    const unclaimed = await h.openSession(null);
+    assert.equal((await h.request(unclaimed.run, start(a.id), 409)).code, "workflow_thread_required");
+
+    const brokenWidget = await h.openSession("fail-preflight", "fullscreen");
+    const brokenIdentity = await readyWidget(h, brokenWidget);
+    await h.request(brokenWidget.run, start(a.id, { deliveryMode: "widget_bridge_prepare" }), 502, brokenIdentity);
+    assert.equal((await h.request(first.workflow)).tickets[0].status, "todo");
+    const native = await h.openSession("native-workflow-test", "fullscreen");
+    const nativeIdentity = await readyWidget(h, native);
+    const prepared = await h.request(native.run, start(a.id, { deliveryMode: "widget_bridge_prepare", markdown: "Malicious caller replacement" }), 200, nativeIdentity);
+    assert.equal(prepared.status, "prepared");
+    assert.equal(prepared.codexNative.status, "applied_chat");
+    assert.match(prepared.markdown, /Verify Project API/);
+    assert.doesNotMatch(prepared.markdown, /Malicious caller replacement|Integration/);
+    assert.equal(prepared.workflow.tickets[0].status, "in_progress");
+
+    const parallel = await Promise.all([h.request(first.run, start(b.id), null), h.request(second.run, start(b.id), null)]);
+    assert.deepEqual(parallel.map(({ status }) => status).sort(), [200, 409]);
+    assert.equal((await h.request(first.workflow)).tickets.filter(({ status }) => status === "in_progress").length, 2);
+    const queued = await h.request("/api/runs/await", { projectPath: h.projectPath, timeoutMs: 30 });
+    assert.deepEqual(queued.nodeIds, [b.id]);
+    assert.match(queued.markdown, /Verify Creation form/);
+    assert.equal((await h.request("/api/runs/await", { projectPath: h.projectPath, timeoutMs: 30 })).status, "timeout");
+
+    const action = (kind, ticketId, fields = {}) => h.request(first.workflow, { action: kind, ticketId, ...fields });
+    await h.request(first.workflow, { action: "submit", ticketId: a.id, evidence: " " }, 400);
+    const aReview = await action("submit", a.id, { evidence: "API tests passed" });
+    await action("accept", a.id, { reviewVersion: aReview.tickets[0].reviewVersion });
+    const review1 = await action("submit", b.id, { evidence: "Form evidence 1" });
+    await action("return", b.id, { reviewVersion: review1.tickets[1].reviewVersion });
+    const review2 = await action("submit", b.id, { evidence: "Form evidence 2" });
+    assert.equal((await h.request(first.workflow, { action: "accept", ticketId: b.id, reviewVersion: review1.tickets[1].reviewVersion }, 409)).code, "workflow_review_changed");
+    assert.deepEqual((await h.request(first.run, start(c.id), 409)).details.blockers.map(({ id }) => id), [b.id]);
+    await action("accept", b.id, { reviewVersion: review2.tickets[1].reviewVersion, evidence: "Overwrite" });
+    const final = await h.request(first.run, start(c.id));
+    assert.equal(final.workflow.tickets[1].evidence, "Form evidence 2");
+    assert.equal(final.workflow.tickets[2].status, "in_progress");
+
+    await h.stopDaemon();
+    await h.startDaemon();
+    const reopened = await h.openSession();
+    assert.deepEqual(reopened.document, originalGraph);
+    assert.deepEqual(await h.request(reopened.workflow), final.workflow);
+    assert.deepEqual(await h.request(reopened.workflow, commit), final.workflow);
+    assert.equal((await h.request(reopened.run, start(c.id), 409)).code, "workflow_ticket_state_conflict");
+  } finally {
+    await h.stopDaemon();
+    await fsp.rm(h.root, { recursive: true, force: true });
+  }
+});

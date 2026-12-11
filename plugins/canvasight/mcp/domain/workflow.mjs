@@ -1,0 +1,217 @@
+import crypto from "node:crypto";
+
+export class WorkflowError extends Error {
+  constructor(statusCode, message, code, details) {
+    super(message);
+    this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+const ticketIdPrefix = "workflow-ticket-";
+const newId = (kind) => `workflow-${kind}-${crypto.randomUUID()}`;
+const badInput = (message) => new WorkflowError(400, message, "invalid_workflow_input");
+const conflict = (message, code, details) => new WorkflowError(409, message, code, details);
+
+function requiredText(value, name) {
+  if (typeof value !== "string" || !value.trim()) throw badInput(`${name} must be a nonempty string.`);
+  return value.trim();
+}
+
+function nonemptyList(value, name) {
+  if (!Array.isArray(value) || !value.length) throw badInput(`${name} must contain at least one item.`);
+  return value;
+}
+
+function cardDescription(value, name) {
+  return {
+    title: requiredText(value?.title, `${name}.title`),
+    description: requiredText(value?.description, `${name}.description`)
+  };
+}
+
+function normalizedTicket(ticket) {
+  const key = requiredText(ticket?.key, "ticket.key");
+  if (key.startsWith(ticketIdPrefix)) throw badInput(`Ticket key ${key} is reserved.`);
+  const dependsOn = ticket?.dependsOn ?? [];
+  if (!Array.isArray(dependsOn)) throw badInput(`Ticket ${key}.dependsOn must be an array of Ticket keys or IDs.`);
+  const dependencies = dependsOn.map((id) => requiredText(id, `Ticket ${key} dependency`));
+  if (new Set(dependencies).size !== dependencies.length) throw badInput(`Ticket ${key} contains a duplicate dependency.`);
+  return {
+    key,
+    ...cardDescription(ticket, `Ticket ${key}`),
+    acceptance: requiredText(ticket?.acceptance, `Ticket ${key}.acceptance`),
+    dependsOn: dependencies
+  };
+}
+
+function normalizeFeatureDraft(feature, existing) {
+  const draft = {
+    ...cardDescription(feature, "feature"),
+    issues: nonemptyList(feature?.issues, "feature.issues").map((issue) => ({
+      ...cardDescription(issue, "issue"),
+      tickets: nonemptyList(issue?.tickets, "issue.tickets").map(normalizedTicket)
+    }))
+  };
+  const byKey = new Map();
+  for (const ticket of draft.issues.flatMap((issue) => issue.tickets)) {
+    if (byKey.has(ticket.key)) throw badInput(`Duplicate Ticket key: ${ticket.key}.`);
+    byKey.set(ticket.key, ticket);
+  }
+  const existingIds = new Set(existing.tickets.map((ticket) => ticket.id));
+  const dependents = new Map([...byKey.keys()].map((key) => [key, []]));
+  const waiting = new Map();
+  for (const [key, ticket] of byKey) {
+    let draftDependencies = 0;
+    for (const dependency of ticket.dependsOn) {
+      if (dependency === key) throw badInput(`Ticket ${key} cannot depend on itself.`);
+      if (byKey.has(dependency)) {
+        dependents.get(dependency).push(key);
+        draftDependencies += 1;
+      } else if (!existingIds.has(dependency)) {
+        throw badInput(`Ticket ${key} references unknown prerequisite ${dependency}.`);
+      }
+    }
+    waiting.set(key, draftDependencies);
+  }
+  const ready = [...waiting.keys()].filter((key) => waiting.get(key) === 0);
+  for (let index = 0; index < ready.length; index += 1) {
+    for (const dependent of dependents.get(ready[index])) {
+      const remaining = waiting.get(dependent) - 1;
+      waiting.set(dependent, remaining);
+      if (remaining === 0) ready.push(dependent);
+    }
+  }
+  if (ready.length !== byKey.size) throw badInput("Ticket dependencies contain a cycle.");
+  return draft;
+}
+
+export function workflowSnapshot(workflow) {
+  const { features, issues, tickets, draft, revision } = workflow;
+  return { features, issues, tickets, revision, ...(draft ? { draft } : {}) };
+}
+
+function commitFeature(workflow, input) {
+  const requestId = requiredText(input.requestId, "requestId");
+  const draft = normalizeFeatureDraft(input.feature, workflow);
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify(draft)).digest("hex");
+  const receipt = workflow.receipts.find((item) => item.requestId === requestId);
+  if (receipt) {
+    if (receipt.fingerprint !== fingerprint) throw conflict("This draft was already committed with different content.", "workflow_request_reused");
+    return false;
+  }
+  if ((workflow.draft || requestId.startsWith("workflow-draft-")) && workflow.draft?.requestId !== requestId) {
+    throw conflict("A different feature draft is waiting for review. Reload it before confirming.", "workflow_draft_changed");
+  }
+
+  const feature = { id: newId("feature"), title: draft.title, description: draft.description };
+  const ticketIds = new Map(draft.issues.flatMap((issue) => issue.tickets.map(({ key }) => [key, newId("ticket")])));
+  workflow.features.push(feature);
+  for (const { tickets, ...issueData } of draft.issues) {
+    const issue = { id: newId("issue"), featureId: feature.id, ...issueData };
+    workflow.issues.push(issue);
+    for (const { key, dependsOn, ...ticket } of tickets) {
+      workflow.tickets.push({
+        id: ticketIds.get(key),
+        issueId: issue.id,
+        ...ticket,
+        dependsOn: dependsOn.map((dependency) => ticketIds.get(dependency) ?? dependency),
+        status: "todo"
+      });
+    }
+  }
+  workflow.receipts.push({ requestId, fingerprint });
+  delete workflow.draft;
+  return true;
+}
+
+function workflowTicket(workflow, id) {
+  const ticket = workflow.tickets.find((candidate) => candidate.id === id);
+  if (!ticket) throw new WorkflowError(404, "Canvasight Ticket not found in this project.", "workflow_ticket_not_found");
+  return ticket;
+}
+
+function verifyStatus(ticket, requiredStatus) {
+  if (ticket.status !== requiredStatus) {
+    throw conflict(`Ticket ${ticket.title} is ${ticket.status}. Expected ${requiredStatus}.`, "workflow_ticket_state_conflict");
+  }
+}
+
+export function updateWorkflow(workflow, input) {
+  switch (input?.action) {
+    case "stage": {
+      const feature = normalizeFeatureDraft(input.feature, workflow);
+      if (workflow.draft) {
+        if (JSON.stringify(workflow.draft.feature) === JSON.stringify(feature)) return false;
+        throw conflict("A feature draft is already waiting for review. Confirm or discard it before creating another.", "workflow_draft_pending");
+      }
+      workflow.draft = { requestId: newId("draft"), feature };
+      return true;
+    }
+    case "discard": {
+      const requestId = requiredText(input.requestId, "requestId");
+      if (!workflow.draft) return false;
+      if (workflow.draft.requestId !== requestId) throw conflict("The feature draft changed. Reload before discarding it.", "workflow_draft_changed");
+      delete workflow.draft;
+      return true;
+    }
+    case "commit":
+      return commitFeature(workflow, input);
+    case "submit": {
+      const ticket = workflowTicket(workflow, requiredText(input.ticketId, "ticketId"));
+      verifyStatus(ticket, "in_progress");
+      ticket.evidence = requiredText(input.evidence, "evidence");
+      ticket.reviewVersion = (ticket.reviewVersion ?? 0) + 1;
+      ticket.status = "in_review";
+      return true;
+    }
+    case "accept":
+    case "return": {
+      const ticket = workflowTicket(workflow, requiredText(input.ticketId, "ticketId"));
+      verifyStatus(ticket, "in_review");
+      if (!Number.isSafeInteger(input.reviewVersion) || input.reviewVersion !== ticket.reviewVersion) {
+        throw conflict("The Ticket review changed. Reload its current evidence before deciding.", "workflow_review_changed");
+      }
+      ticket.status = input.action === "accept" ? "accepted" : "in_progress";
+      return true;
+    }
+    default:
+      throw badInput("Unsupported Canvasight workflow action.");
+  }
+}
+
+export function workflowRunTicketId(input) {
+  if (Object.hasOwn(input ?? {}, "workflowTicketId")) return requiredText(input.workflowTicketId, "workflowTicketId");
+  if (Array.isArray(input?.nodeIds) && input.nodeIds.some((id) => typeof id === "string" && id.startsWith(ticketIdPrefix))) {
+    throw badInput("Start a workflow Ticket through its gated Run entry.");
+  }
+  return null;
+}
+
+export function prepareWorkflowTicket(workflow, id, language) {
+  const ticket = workflowTicket(workflow, id);
+  verifyStatus(ticket, "todo");
+  const byId = new Map(workflow.tickets.map((item) => [item.id, item]));
+  const blockers = ticket.dependsOn
+    .filter((dependency) => byId.get(dependency)?.status !== "accepted")
+    .map((dependency) => ({ id: dependency, title: byId.get(dependency)?.title ?? dependency }));
+  if (blockers.length) {
+    throw conflict(`Unaccepted prerequisites: ${blockers.map(({ title }) => title).join(", ")}.`, "workflow_ticket_blocked", { blockers });
+  }
+  const issue = workflow.issues.find((item) => item.id === ticket.issueId);
+  const feature = issue && workflow.features.find((item) => item.id === issue.featureId);
+  if (!feature) throw new WorkflowError(500, "Canvasight Ticket has no valid feature lineage.", "invalid_workflow_store");
+  const headings = language === "en"
+    ? { scope: "Implement this Ticket only. Report verification results for human review.", accept: "Acceptance criteria" }
+    : { scope: "仅实现本 Ticket，并提交验证结果供人工验收。", accept: "验收标准" };
+  const markdown = [
+    `# Canvasight Ticket · ${ticket.title}`,
+    `${feature.title} → ${issue.title} → ${ticket.title}`,
+    headings.scope,
+    ticket.description,
+    `## ${headings.accept}`,
+    ticket.acceptance
+  ].join("\n\n");
+  return { ticket, markdown };
+}
