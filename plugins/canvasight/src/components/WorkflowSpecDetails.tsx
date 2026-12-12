@@ -1,7 +1,8 @@
-import { useMemo, type ReactNode } from "react";
+import { useId, useMemo, type ReactNode } from "react";
 import { MarkdownManager } from "@tiptap/markdown";
 import { useI18n } from "../lib/i18n";
 import { WorkflowArtifactFile } from "./WorkflowArtifactFile";
+import { Icon } from "./ui/icon";
 export { TicketReviewEvidence, TicketDeliveryFiles } from "./TicketReviewContent";
 import { specGate, type WorkflowChange, type WorkflowLocalActor, type WorkflowSpec, type WorkflowSpecText, type WorkflowTicket } from "../domain/projectWorkflow";
 
@@ -116,6 +117,7 @@ export function TicketSpecDetails({ ticket, specs, busy, onAction, onOpen, onOpe
   onOpenSpec: (spec: WorkflowSpec, version: number) => void; part?: "binding" | "history";
 }) {
   const zh = useI18n().language === "zh";
+  const baselineHeadingId = useId();
   const binding = ticket.specBinding;
   const spec = specs.find(item => item.id === binding?.specId);
   const pinned = spec?.revisions.find(revision => revision.version === binding?.version);
@@ -124,8 +126,8 @@ export function TicketSpecDetails({ ticket, specs, busy, onAction, onOpen, onOpe
   const events = ticket.skillEvents ?? [];
   return <>
     {part !== "history" && (binding || (ticket.status === "todo" && specs.length > 0)) && <section className="workflow-spec-section ticket-review-binding">
+      <h3 id={baselineHeadingId}>{zh ? "规格依据" : "Spec baseline"}</h3>
       {binding && <>
-        <h3>{zh ? "规格依据" : "Spec baseline"}</h3>
         <button type="button" disabled={!spec} onClick={() => spec && onOpenSpec(spec, binding.version)}>
           {pinned?.title ?? spec?.title ?? binding.specId} · v{binding.version}
         </button>
@@ -143,14 +145,15 @@ export function TicketSpecDetails({ ticket, specs, busy, onAction, onOpen, onOpe
           {binding.path && <WorkflowArtifactFile path={binding.path} label={zh ? "任务说明" : "Ticket source"} onOpen={onOpen} />}
         </details>}
       </>}
-      {!binding && <label>{zh ? "绑定规格" : "Bind a spec"}
-        <select value="" disabled={busy} onChange={event => {
+      {!binding && <div className="workflow-spec-picker">
+        <select className="ticket-inspector-field" aria-labelledby={baselineHeadingId} value="" disabled={busy} onChange={event => {
           const chosen = specs.find(item => item.id === event.target.value);
           if (chosen) onAction({ action: "bind-spec", ticketId: ticket.id, specId: chosen.id, version: chosen.version });
-        }}><option value="">{zh ? "选择规格…" : "Choose a spec…"}</option>
+        }}><option value="">{zh ? "选择要绑定的规格…" : "Choose a spec…"}</option>
           {specs.map(item => <option value={item.id} key={item.id}>{item.draft?.title ?? item.title} · {item.version ? "v" + item.version : (zh ? "草稿" : "Draft")}</option>)}
         </select>
-      </label>}
+        <Icon name="chevron-down-md" size={16} />
+      </div>}
     </section>}
     {part !== "binding" && Boolean(ticket.decisions?.length) && <details className="ticket-review-disclosure ticket-review-history">
       <summary>{zh ? "版本确认与验收记录" : "Acknowledgments and reviews"} · {ticket.decisions!.length}</summary>

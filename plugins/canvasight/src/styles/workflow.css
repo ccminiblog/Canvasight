@@ -232,34 +232,6 @@
   border-radius: var(--radius-xs);
 }
 
-.workflow-card-form,
-.workflow-prerequisites {
-  display: grid;
-  gap: 10px;
-}
-
-.workflow-prerequisites {
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--color-border-divider);
-  border-radius: var(--radius-xs);
-}
-
-.workflow-prerequisites label {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.workflow-prerequisites input {
-  width: auto;
-  accent-color: var(--color-primary);
-}
-
-.workflow-prerequisites small {
-  color: var(--color-text-subtle);
-}
-
 /* The board is portaled above the canvas tools and below settings and confirmation dialogs. */
 .workflow-board-overlay {
   position: fixed;
@@ -635,6 +607,48 @@
   font-size: var(--text-14);
   line-height: var(--line-14);
 }
+.project-workflow .ticket-inspector-field-label { display: inline; font: inherit; }
+.project-workflow .ticket-inspector .ticket-inspector-field {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-divider);
+  border-radius: var(--radius-sm);
+  background: var(--color-background-input);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+}
+.ticket-inspector .ticket-inspector-field::placeholder { color: var(--color-text-subtle); }
+.ticket-inspector select.ticket-inspector-field:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+.ticket-inspector-form-actions { justify-content: flex-end; }
+.project-workflow .ticket-inspector-form-actions button {
+  border-radius: var(--radius-sm);
+  font-size: var(--text-12);
+  font-weight: 600;
+}
+.workflow-spec-picker { position: relative; min-width: 0; }
+.project-workflow .ticket-inspector .workflow-spec-picker select {
+  appearance: none;
+  min-height: 38px;
+  padding-inline-end: 34px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.ticket-inspector .workflow-spec-picker select:disabled { opacity: .55; cursor: default; }
+.workflow-spec-picker > .app-icon {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 10px;
+  margin-block: auto;
+  color: var(--color-icon);
+  pointer-events: none;
+}
 .ticket-inspector-criteria-list {
   display: grid;
   gap: 7px;
@@ -652,10 +666,6 @@
   font-weight: 580;
 }
 .ticket-inspector-body details[open] > summary { margin-bottom: 10px; }
-.ticket-inspector-gate {
-  color: var(--color-warning-hover);
-  overflow-wrap: anywhere;
-}
 .ticket-review-result {
   display: flex;
   align-items: center;
@@ -741,6 +751,10 @@
   background: color-mix(in srgb, var(--color-negative-subtle) 48%, var(--color-background-surface));
   border-color: color-mix(in srgb, var(--color-negative) 22%, var(--color-border-divider));
 }
+.ticket-review-evidence .ticket-review-result[data-tone="warning"] {
+  background: color-mix(in srgb, var(--color-warning-subtle) 48%, var(--color-background-surface));
+  border-color: color-mix(in srgb, var(--color-warning-hover) 22%, var(--color-border-divider));
+}
 .ticket-review-result__heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ticket-review-result__heading small { margin-inline-start: auto; font-weight: 500; }
 .ticket-review-facts {
@@ -754,6 +768,7 @@
   line-height: var(--line-14);
   color: var(--color-text);
 }
+.ticket-inspector-blockers { padding-inline-start: 24px; }
 .ticket-review-files__list { display: grid; gap: 6px; }
 .ticket-review-history__events {
   display: grid;
@@ -789,16 +804,37 @@
   font: inherit;
 }
 .ticket-inspector-body .workflow-prerequisites {
+  display: grid;
+  min-width: 0;
   max-height: 14rem;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--color-border-divider);
+  border-radius: var(--radius-sm);
   overflow: auto;
+  scrollbar-width: thin;
 }
 .ticket-inspector .workflow-prerequisites label {
-  display: flex;
-  align-items: baseline;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+  cursor: pointer;
 }
+.ticket-inspector .workflow-prerequisites label:hover { background: var(--color-background-surface-hover); }
+.ticket-inspector .workflow-prerequisites label:has(input:checked) { background: var(--color-primary-subtle); }
 .ticket-inspector .workflow-prerequisites input[type="checkbox"] {
   width: auto;
-  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--color-primary);
+}
+.ticket-inspector .workflow-prerequisites small {
+  color: var(--color-text-subtle);
+  font-size: var(--text-12);
 }
 
 /* At these widths the centered canvas tools extend into the inspector's footer. */

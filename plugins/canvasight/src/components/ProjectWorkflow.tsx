@@ -656,15 +656,22 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, onCloseBoar
             </header>
             <div className="ticket-inspector-body">
               {gate && ticketContext(selected, "binding")}
-              {selectedBlocked.length > 0 && <section className="ticket-inspector-section ticket-inspector-gate">
-                <h3>{copy.pending}</h3>
-                <ul>{selectedBlocked.map(id => <li key={id}>{nameFor(id)}</li>)}</ul>
+              {selectedBlocked.length > 0 && <section className="ticket-review-evidence">
+                <div className="ticket-review-result" data-tone="warning">
+                  <div className="ticket-review-result__heading">
+                    <Icon name="warning-wrap" size={18} />
+                    <h3>{copy.pending}</h3>
+                  </div>
+                  <ul className="ticket-review-facts ticket-inspector-blockers">
+                    {selectedBlocked.map(id => <li key={id}>{nameFor(id)}</li>)}
+                  </ul>
+                </div>
               </section>}
               <TicketReviewEvidence ticket={selected} spec={selectedBaseline} onOpen={openArtifact} />
-              {selected.status === "todo" ? <form className="workflow-card-form ticket-inspector-section"
+              {selected.status === "todo" ? <form className="ticket-inspector-section"
                 onSubmit={event => { event.preventDefault(); saveCriteria(selected); }}>
-                <label htmlFor="workflow-inspector-criteria">{copy.acceptance}</label>
-                <textarea id="workflow-inspector-criteria" rows={3} placeholder={copy.criterionMissing} value={criteria}
+                <h3><label className="ticket-inspector-field-label" htmlFor="workflow-inspector-criteria">{copy.acceptance}</label></h3>
+                <textarea className="ticket-inspector-field" id="workflow-inspector-criteria" rows={3} placeholder={copy.criterionMissing} value={criteria}
                   onChange={event => setCriteria(event.currentTarget.value)} />
                 {(snapshot?.tickets.length ?? 0) > 1 && <details className="ticket-inspector-disclosure ticket-inspector-prerequisites">
                   <summary>{copy.prerequisites} <span>{prerequisites.length}</span></summary>
@@ -674,25 +681,27 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, onCloseBoar
                         const checked = event.currentTarget.checked;
                         setPrerequisites(current => checked ? [...current, ticket.id] : current.filter(id => id !== ticket.id));
                       }} />
-                      <span>{ticket.title} <small>{status[ticket.status]}</small></span>
+                      <span>{ticket.title}</span><small>{status[ticket.status]}</small>
                     </label>)}
                   </fieldset>
                 </details>}
-                <div className="workflow-actions"><button type="submit" disabled={busy || (criteria.trim() === selected.acceptance && prerequisites.join() === selected.dependsOn.join())}>{copy.saveCriteria}</button></div>
+                <div className="workflow-actions ticket-inspector-form-actions">
+                  <button type="submit" disabled={busy || (criteria.trim() === selected.acceptance && prerequisites.join() === selected.dependsOn.join())}>{copy.saveCriteria}</button>
+                </div>
               </form> : <section className="ticket-inspector-section">
                 <h3>{copy.acceptance}</h3>
                 <AcceptanceCriteria value={selected.acceptance} empty={language === "zh" ? "尚未填写验收条件" : "No acceptance criteria recorded"} />
               </section>}
               {manualInProgress && <section className="ticket-inspector-section">
-                <label htmlFor="workflow-inspector-evidence">{copy.evidence}</label>
-                <textarea id="workflow-inspector-evidence" rows={4} placeholder={copy.reason} value={evidence}
+                <h3><label className="ticket-inspector-field-label" htmlFor="workflow-inspector-evidence">{copy.evidence}</label></h3>
+                <textarea className="ticket-inspector-field" id="workflow-inspector-evidence" rows={4} placeholder={copy.reason} value={evidence}
                   onChange={event => setEvidence(event.currentTarget.value)} />
               </section>}
               <TicketDeliveryFiles ticket={selected} onOpen={openArtifact} />
+              {!gate && ticketContext(selected, "binding")}
               {selected.description.trim() && <details className="ticket-inspector-disclosure ticket-inspector-description">
                 <summary>{copy.ticketDescription}</summary><p>{selected.description}</p>
               </details>}
-              {!gate && ticketContext(selected, "binding")}
               {ticketContext(selected, "history")}
             </div>
             {showActions && <footer className="ticket-inspector-footer workflow-actions">
