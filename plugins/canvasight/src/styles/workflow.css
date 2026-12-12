@@ -80,9 +80,7 @@
   line-height: var(--line-14);
 }
 
-.workflow-notice,
-.workflow-column > p,
-.workflow-column > div > small {
+.workflow-notice {
   color: var(--color-text-subtle);
   font-size: var(--text-12);
 }
@@ -93,8 +91,7 @@
   gap: 6px;
 }
 
-.workflow-actions button[aria-pressed="true"],
-.project-workflow button:not(.task-node *, .asset-node *, .group-node *).workflow-ticket[aria-pressed="true"] {
+.workflow-actions button[aria-pressed="true"] {
   background: var(--color-primary-subtle);
   border-color: var(--color-primary);
 }
@@ -149,8 +146,7 @@
 }
 
 .workflow-composer,
-.workflow-draft,
-.workflow-column {
+.workflow-draft {
   display: grid;
   gap: 10px;
   padding: 12px;
@@ -264,52 +260,236 @@
   color: var(--color-text-subtle);
 }
 
-.workflow-board {
-  position: absolute;
+/* The board is portaled above the canvas tools and below settings and confirmation dialogs. */
+.workflow-board-overlay {
+  position: fixed;
+  z-index: 40;
   inset: 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(146px, 1fr));
-  align-items: start;
-  gap: 8px;
-  padding: 68px 14px 64px;
-  overflow: auto;
+  background: var(--color-overlay);
 }
+
+.project-workflow.workflow-board-dialog {
+  --board-inset: clamp(12px, 1.35vw, 24px);
+  --board-secondary-text: color-mix(in srgb, var(--color-text-subtle) 75%, var(--color-text));
+  --board-warning-text: color-mix(in srgb, var(--color-warning-hover) 70%, var(--color-text));
+  --board-active-text: color-mix(in srgb, var(--color-primary) 70%, var(--color-text));
+  position: fixed;
+  z-index: 45;
+  inset: clamp(12px, 3dvh, 36px) clamp(12px, 3vw, 48px);
+  max-width: 1536px;
+  margin-inline: auto;
+  border: 1px solid var(--color-border-divider);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-popover);
+}
+
+.workflow-board-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px var(--board-inset);
+  border-bottom: 1px solid var(--color-border-divider);
+  background: var(--color-background-surface);
+}
+
+.project-workflow h2.workflow-board-title {
+  font-size: var(--text-20);
+  line-height: var(--line-20);
+  font-weight: 650;
+}
+
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *).workflow-board-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-color: transparent;
+  color: var(--board-secondary-text);
+}
+
+.workflow-board-body > .workflow-main {
+  display: flex;
+  flex-direction: column;
+}
+
+.workflow-board {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: repeat(4, minmax(196px, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px var(--board-inset) 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.workflow-board-body .workflow-feedback {
+  inset-block-start: auto;
+  inset-block-end: 16px;
+  inset-inline-start: var(--board-inset);
+  max-width: min(34rem, calc(100% - 2 * var(--board-inset)));
+}
+
+.workflow-board-body .workflow-feedback:empty { display: none; }
 
 .workflow-column {
-  align-content: start;
+  --column-marker: var(--color-border-connecting);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
-.workflow-column h2 span {
-  color: var(--color-text-subtle);
-  font-weight: normal;
+.workflow-column[data-status="in_progress"] { --column-marker: var(--color-primary); }
+.workflow-column[data-status="in_review"] { --column-marker: var(--color-warning); }
+.workflow-column[data-status="accepted"] { --column-marker: var(--color-positive); }
+
+.project-workflow h3.workflow-column-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-inline: 4px;
+  padding-block: 4px 10px;
+  border-bottom: 1px solid var(--color-border-divider);
+  font-weight: 650;
+}
+
+.workflow-column-header::before {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--column-marker);
+  content: "";
+}
+
+.workflow-column-header > span {
+  color: var(--board-secondary-text);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.workflow-column-cards {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  grid-auto-rows: max-content;
+  gap: 8px;
+  min-height: 0;
+  padding: 8px 4px;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+.workflow-column-cards > p {
+  padding: 6px 4px;
+  color: var(--board-secondary-text);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
 }
 
 .project-workflow button:not(.task-node *, .asset-node *, .group-node *).workflow-ticket {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   width: 100%;
   min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  min-height: 96px;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  background: var(--color-background-raised);
   overflow-wrap: anywhere;
   text-align: start;
 }
 
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *).workflow-ticket:hover:not(:disabled) {
+  background: var(--color-background-raised-hover);
+  border-color: var(--color-border-connecting);
+}
+
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *).workflow-ticket[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+.workflow-ticket-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.workflow-ticket-title {
+  min-width: 0;
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+  font-weight: 650;
+}
+
+.workflow-ticket-issue {
+  color: var(--board-secondary-text);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
+}
+
+.workflow-ticket-card-meta {
+  display: grid;
+  gap: 3px;
+  margin-block-start: auto;
+  padding-block-start: 4px;
+  color: var(--color-text);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
+}
+
+.workflow-ticket-card-meta > small { font-size: inherit; }
+
+.workflow-ticket-card-meta .workflow-blocked,
+.workflow-ticket-blocker { color: var(--board-warning-text); }
+.workflow-ticket-check[data-result="passed"] { color: var(--color-positive-hover); }
+.workflow-ticket-check[data-result="failed"] { color: var(--color-negative-hover); }
+
 .workflow-state {
-  flex: 0 0 auto;
+  flex: none;
   padding: 2px 6px;
   border-radius: var(--radius-xs);
+  color: var(--board-secondary-text);
   background: var(--color-background-sunken);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.workflow-state-in_progress {
+  color: var(--board-active-text);
+  background: var(--color-primary-subtle);
+}
+
+.workflow-state-in_review,
+.workflow-state-blocked {
+  color: var(--board-warning-text);
+  background: var(--color-warning-subtle);
 }
 
 .workflow-state-accepted {
-  color: var(--color-positive);
+  color: var(--color-positive-hover);
+  background: var(--color-positive-subtle);
 }
 
-.workflow-state-blocked,
-.workflow-blocked {
-  color: var(--color-warning-hover);
-}
+.workflow-blocked { color: var(--color-warning-hover); }
 
 .workflow-error {
   color: var(--color-negative);
@@ -333,14 +513,12 @@
   }
 }
 
-.workflow-ticket-info, .workflow-spec-section {
+.workflow-spec-section {
   display: grid;
   min-width: 0;
   gap: 6px;
 }
 
-.workflow-ticket-info small { color: var(--color-text-subtle); }
-.workflow-ticket-info .workflow-blocked { color: var(--color-warning-hover); }
 .workflow-spec-section:empty { display: none; }
 .workflow-spec-text, .workflow-spec-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .workflow-spec-diff pre { margin: 6px 0; font: inherit; }
@@ -531,8 +709,8 @@
 .project-workflow .ticket-inspector-footer button.workflow-primary { color: var(--color-inverted); }
 @media (max-width: 650px) {
   /* The sheet owns its rectangle. Canvas tools outside it keep their normal hit targets. */
-  .project-workflow:has(.ticket-inspector) { z-index: auto; }
-  .project-workflow:has(.ticket-inspector) .workflow-main { z-index: 6; }
+  .project-workflow:not(.workflow-board-dialog):has(.ticket-inspector) { z-index: auto; }
+  .project-workflow:not(.workflow-board-dialog):has(.ticket-inspector) .workflow-main { z-index: 6; }
   .workflow-detail.ticket-inspector {
     z-index: 9;
     inset: auto 8px 70px;
@@ -626,4 +804,44 @@
 /* At these widths the centered canvas tools extend into the inspector's footer. */
 @media (min-width: 651px) and (max-width: 1024px) {
   .workflow-detail.ticket-inspector { margin-bottom: 70px; }
+}
+
+.workflow-board-body > .workflow-detail {
+  flex-basis: clamp(330px, 27vw, 400px);
+  margin: 0;
+  padding: 18px var(--board-inset);
+}
+
+.workflow-board-body > .ticket-inspector {
+  padding: 0;
+  border-width: 0;
+  border-inline-start-width: 1px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+@media (max-width: 780px) {
+  .project-workflow.workflow-board-dialog {
+    inset: 8px;
+    border-radius: var(--radius-lg);
+  }
+
+  .workflow-board-body:has(> .workflow-detail) .workflow-board {
+    visibility: hidden;
+  }
+
+  .workflow-board-body > .workflow-detail {
+    position: absolute;
+    z-index: 9;
+    inset: 0;
+    height: auto;
+    max-height: none;
+    border: 0;
+  }
+
+  .workflow-board-body:has(> .workflow-detail) .workflow-feedback {
+    z-index: 10;
+    inset-block-start: 72px;
+    inset-block-end: auto;
+  }
 }

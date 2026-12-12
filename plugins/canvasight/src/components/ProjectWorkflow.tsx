@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref, type RefObject } from "react";
+import * as RadixDialog from "@radix-ui/react-dialog";
 import type { XYPosition } from "@xyflow/react";
 import type { ConnectedNodeMenuAnchor } from "../application/CanvasActionsContext";
 import {
@@ -31,7 +32,7 @@ import { WorkflowTreeCanvas, type TreeEdit, type WorkflowTreeControls } from "./
 
 const labels = {
   zh: {
-    panel: "项目工作流", board: "看板",
+    panel: "项目工作流", board: "看板", closeBoard: "关闭看板",
     newFeature: "拆分功能", description: "描述这个功能及其预期结果", generate: "请 Codex 拆分",
     generating: "已请求 Codex 生成草稿。草稿保存后会出现在这里。",
     paste: "粘贴草稿 JSON", json: "草稿 JSON", draft: "审核功能草稿", discard: "放弃草稿",
@@ -49,7 +50,7 @@ const labels = {
     noBridge: "请在 Codex 聊天中输入功能描述，请它生成 Canvasight 功能草稿。草稿生成后可在这里刷新查看。"
   },
   en: {
-    panel: "Project workflow", board: "Board",
+    panel: "Project workflow", board: "Board", closeBoard: "Close board",
     newFeature: "Break down a feature", description: "Describe the feature and its expected outcome", generate: "Ask Codex to break down",
     generating: "Requested a draft from Codex. It will appear here after it is saved.",
     paste: "Paste draft JSON", json: "Draft JSON", draft: "Review feature draft", discard: "Discard draft",
@@ -121,10 +122,12 @@ export interface ProjectWorkflowControls {
   run(id?: string): void;
 }
 
-export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visible, view, onState, panModeActive }: {
+export function ProjectWorkflow({ projectPath, projectName, onClose, onCloseBoard, boardTriggerRef, ref, visible, view, onState, panModeActive }: {
   projectPath: string;
   projectName: string;
   onClose: () => void;
+  onCloseBoard: () => void;
+  boardTriggerRef: RefObject<HTMLButtonElement | null>;
   ref: Ref<ProjectWorkflowControls>;
   visible: boolean;
   view: "tree" | "board";
@@ -134,6 +137,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   const { language } = useI18n();
   const copy = labels[language];
   const status = statusLabels[language];
+  const boardOpen = visible && view === "board";
   const [snapshot, setSnapshot] = useState<WorkflowSnapshot | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -158,6 +162,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   const [positionRestore, setPositionRestore] = useState<{ id: string; position: XYPosition } | null>(null);
   const [restoreGroupPositions, setRestoreGroupPositions] = useState<Record<string, XYPosition | null> | null>(null);
   const treeRef = useRef<WorkflowTreeControls>(null);
+  const boardDialogRef = useRef<HTMLDivElement>(null);
   const [showJson, setShowJson] = useState(false);
   const pending = useRef(false);
   const inlineSave = useRef<Promise<boolean> | null>(null);
@@ -280,6 +285,11 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   }
 
   function closeInspector() {
+    if (boardOpen) {
+      const focusTarget = boardDialogRef.current?.querySelector<HTMLButtonElement>('.workflow-ticket[aria-pressed="true"]')
+        ?? boardDialogRef.current?.querySelector<HTMLButtonElement>(".workflow-board-close");
+      requestAnimationFrame(() => focusTarget?.focus());
+    }
     setSelectedSpecId(null);
     setSelectedId(null);
     setComposeOpen(false);
@@ -548,23 +558,38 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     } else openArtifact(path);
   }
 
-  function card(ticket: WorkflowTicket) {
+  function card(ticket: WorkflowTicket, issueTitle: string | undefined) {
     const spec = snapshot?.specs?.find(item => item.id === ticket.specBinding?.specId);
     const specMessage = ticketSpecMessage(ticket, spec, language === "zh");
     const checkMessage = skillCheckMessage(ticket, language === "zh");
-    const blockers = pendingDependencies(ticket, snapshot?.tickets ?? []);
+    const checked = ticket.skillCheck?.specVersion === ticket.specBinding?.version ? ticket.skillCheck : undefined;
+    const checkTone = checked?.result === "passed" && ticket.status === "in_progress" ? undefined : checked?.result;
+    const blockers = ticket.status === "todo" ? pendingDependencies(ticket, snapshot?.tickets ?? []) : [];
+    const missingCriteria = ticket.status === "todo" && !ticket.acceptance.trim();
     const blocked = ticket.status === "todo" && !canRun(ticket);
     return (
-      <button type="button" className="workflow-ticket" onClick={() => select(ticket)} aria-pressed={selectedId === ticket.id}>
-        <span className="workflow-ticket-info"><span>{ticket.title}</span>
-          {specMessage && <small className={specGate(ticket, spec) ? "workflow-blocked" : undefined}>{specMessage}</small>}
-          {checkMessage && <small>{checkMessage}</small>}
-          {ticket.status === "todo" && blockers.length > 0 && <small>{copy.pending} · {blockers.map(nameFor).join(" · ")}</small>}
-          {ticket.status === "todo" && !ticket.acceptance.trim() && <small>{copy.criterionMissing}</small>}
+      <button key={ticket.id} type="button" className="workflow-ticket" aria-pressed={selectedId === ticket.id} onClick={event => {
+        const trigger = event.currentTarget;
+        select(ticket);
+        requestAnimationFrame(() => {
+          if (trigger.isConnected && getComputedStyle(trigger).visibility === "hidden") {
+            boardDialogRef.current?.querySelector<HTMLButtonElement>(".ticket-inspector-close")?.focus();
+          }
+        });
+      }}>
+        <span className="workflow-ticket-heading">
+          <span className="workflow-ticket-title">{ticket.title}</span>
+          <small className={"workflow-state workflow-state-" + (blocked ? "blocked" : ticket.status)}>
+            {blocked ? copy.blocked : status[ticket.status]}
+          </small>
         </span>
-        <small className={"workflow-state workflow-state-" + (blocked ? "blocked" : ticket.status)}>
-          {blocked ? copy.blocked : status[ticket.status]}
-        </small>
+        {issueTitle && <small className="workflow-ticket-issue">{issueTitle}</small>}
+        {(specMessage || checkMessage || blockers.length > 0 || missingCriteria) && <span className="workflow-ticket-card-meta">
+          {specMessage && <small className={"workflow-ticket-spec" + (specGate(ticket, spec) ? " workflow-blocked" : "")}>{specMessage}</small>}
+          {checkMessage && <small className="workflow-ticket-check" data-result={checkTone}>{checkMessage}</small>}
+          {blockers.length > 0 && <small className="workflow-ticket-blocker">{copy.pending} · {blockers.map(nameFor).join(" · ")}</small>}
+          {missingCriteria && <small className="workflow-ticket-blocker">{copy.criterionMissing}</small>}
+        </span>}
       </button>
     );
   }
@@ -577,46 +602,8 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
       }} />;
   }
 
-  return (
-    <section className="project-workflow" aria-label={copy.panel} hidden={!visible} inert={!visible} onKeyDown={(event) => {
-      if (event.key === "Escape" && !busy && !event.defaultPrevented && !event.nativeEvent.isComposing) {
-        event.stopPropagation();
-        if (selected || selectedSpec || composeOpen) closeInspector();
-        else onClose();
-      }
-    }}>
-      <div className="workflow-body">
-        <div className="workflow-main">
-          {snapshot && <div className={`workflow-stage ${view === "board" ? "is-hidden" : ""}`} inert={view === "board"} aria-hidden={view === "board"}>
-            <WorkflowTreeCanvas ref={treeRef} projectPath={projectPath} projectName={projectName} snapshot={snapshot} onAdd={addCard} onEdit={editCard}
-              focusCardId={focusCardId} onFocusHandled={id => setFocusCardId(current => current === id ? null : current)}
-              onSelectionChange={updateSelection} onZoomChange={setZoom} panModeActive={panModeActive} positionRestore={positionRestore}
-              onEditGroup={(groupId, fields) => changeGroups({ action: "edit-group", groupId, ...fields })}
-              onUngroup={ids => changeGroups({ action: "ungroup-cards", ids })}
-              onReplaceAsset={replaceAsset} onRemoveAsset={removeAsset}
-              onMoveCard={(id, from, to) => remember({ type: "move", id, from, to })}
-              onMoveGroup={(from, to) => remember({ type: "move-group", from, to })}
-              restoreGroupPositions={restoreGroupPositions}
-              onStart={start} busy={busy} onSelect={select} onSelectSpec={selectSpec} onSpecReference={openSpecReference} selectedTicketId={selectedId} onDraft={openComposer} />
-          </div>}
-          {snapshot && view === "board" && <div className="workflow-board" aria-label={copy.board}>
-            {ticketGroups(snapshot.tickets).map((column) => (
-              <section key={column.status} className="workflow-column" aria-label={status[column.status]}>
-                <h2>{status[column.status]} <span>{column.tickets.length}</span></h2>
-                {column.tickets.map((ticket) => <div key={ticket.id}>
-                  {card(ticket)}
-                  <small>{snapshot.issues.find((issue) => issue.id === ticket.issueId)?.title}</small>
-                </div>)}
-                {!column.tickets.length && <p>{copy.emptyColumn}</p>}
-              </section>
-            ))}
-          </div>}
-          <div className="workflow-feedback">
-            {error && <p role="alert" className="workflow-error">{error}</p>}
-            {notice && <p role="status" className="workflow-notice">{notice}</p>}
-            {!snapshot && !error && <p aria-live="polite">{copy.loading}</p>}
-          </div>
-        </div>
+  const inspector = (
+      <>
         {selectedSpec && <SpecDetails spec={selectedSpec} initialVersion={selectedSpecVersion} onReference={openSpecReference} unsaved={unsavedSpec?.id === selectedSpec.id ? unsavedSpec : null} tickets={snapshot!.tickets} busy={busy} onAction={specAction} onOpen={openArtifact} onSelectTicket={ticket => { select(ticket); if (view === "tree") treeRef.current?.locate(ticket.id); }} onClose={closeInspector} />}
         {composeOpen && !selected && !selectedSpec && <aside className="workflow-detail workflow-editor" aria-label={copy.newFeature}>
           <header><h2>{copy.newFeature}</h2><button type="button" aria-label={copy.closePanel} onClick={closeInspector} disabled={busy}>×</button></header>
@@ -665,7 +652,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
                 </div>
               </div>
               <IconButton className="ticket-inspector-close" icon="x" filled={false} size="md"
-                aria-label={language === "zh" ? "关闭 Ticket 详情" : "Close ticket detail"} onClick={() => setSelectedId(null)} />
+                aria-label={language === "zh" ? "关闭 Ticket 详情" : "Close ticket detail"} onClick={closeInspector} />
             </header>
             <div className="ticket-inspector-body">
               {gate && ticketContext(selected, "binding")}
@@ -718,8 +705,83 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
             </footer>}
           </aside>
         )}
-      </div>
-    </section>
+      </>
+  );
+
+  const feedback = (
+    <div className="workflow-feedback">
+      {error && <p role="alert" className="workflow-error">{error}</p>}
+      {notice && <p role="status" className="workflow-notice">{notice}</p>}
+      {!snapshot && !error && <p role="status">{copy.loading}</p>}
+    </div>
+  );
+
+  return (
+    <>
+      <section className="project-workflow" aria-label={copy.panel} hidden={!visible} inert={!visible || boardOpen} onKeyDown={(event) => {
+        if (event.key === "Escape" && !boardOpen && !busy && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          if (selected || selectedSpec || composeOpen) closeInspector();
+          else onClose();
+        }
+      }}>
+        <div className="workflow-body">
+          <div className="workflow-main">
+            {snapshot && <div className={`workflow-stage ${boardOpen ? "is-hidden" : ""}`}>
+              <WorkflowTreeCanvas ref={treeRef} projectPath={projectPath} projectName={projectName} snapshot={snapshot} onAdd={addCard} onEdit={editCard}
+                focusCardId={focusCardId} onFocusHandled={id => setFocusCardId(current => current === id ? null : current)}
+                onSelectionChange={updateSelection} onZoomChange={setZoom} panModeActive={panModeActive} positionRestore={positionRestore}
+                onEditGroup={(groupId, fields) => changeGroups({ action: "edit-group", groupId, ...fields })}
+                onUngroup={ids => changeGroups({ action: "ungroup-cards", ids })}
+                onReplaceAsset={replaceAsset} onRemoveAsset={removeAsset}
+                onMoveCard={(id, from, to) => remember({ type: "move", id, from, to })}
+                onMoveGroup={(from, to) => remember({ type: "move-group", from, to })}
+                restoreGroupPositions={restoreGroupPositions}
+                onStart={start} busy={busy} onSelect={select} onSelectSpec={selectSpec} onSpecReference={openSpecReference} selectedTicketId={selectedId} onDraft={openComposer} />
+            </div>}
+            {!boardOpen && feedback}
+          </div>
+          {!boardOpen && inspector}
+        </div>
+      </section>
+
+      <RadixDialog.Root open={boardOpen} onOpenChange={(open) => { if (!open && !pending.current) onCloseBoard(); }}>
+        <RadixDialog.Portal>
+          <RadixDialog.Overlay className="workflow-board-overlay" />
+          <RadixDialog.Content ref={boardDialogRef} className="project-workflow workflow-board-dialog" aria-modal="true" aria-describedby={undefined}
+            onEscapeKeyDown={event => { if (pending.current || event.isComposing) event.preventDefault(); }}
+            onInteractOutside={event => event.preventDefault()}
+            onCloseAutoFocus={event => {
+              event.preventDefault();
+              boardTriggerRef.current?.focus({ preventScroll: true });
+            }}>
+            <header className="workflow-board-header">
+              <RadixDialog.Title className="workflow-board-title">{copy.board}</RadixDialog.Title>
+              <RadixDialog.Close asChild>
+                <IconButton className="workflow-board-close" filled={false} icon="x" size="md" aria-label={copy.closeBoard} disabled={busy} />
+              </RadixDialog.Close>
+            </header>
+            <div className="workflow-body workflow-board-body">
+              <div className="workflow-main">
+                {snapshot && <div className="workflow-board">
+                  {ticketGroups(snapshot.tickets).map((column) => (
+                    <section key={column.status} className="workflow-column" data-status={column.status} aria-label={status[column.status]}>
+                      <h3 className="workflow-column-header">{status[column.status]} <span>{column.tickets.length}</span></h3>
+                      <div className="workflow-column-cards">
+                        {column.tickets.map(ticket => card(ticket, snapshot.issues.find(issue => issue.id === ticket.issueId)?.title))}
+                        {!column.tickets.length && <p>{copy.emptyColumn}</p>}
+                      </div>
+                    </section>
+                  ))}
+                </div>}
+                {feedback}
+              </div>
+              {inspector}
+            </div>
+          </RadixDialog.Content>
+        </RadixDialog.Portal>
+      </RadixDialog.Root>
+    </>
   );
 }
 

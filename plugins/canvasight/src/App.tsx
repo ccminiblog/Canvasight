@@ -262,6 +262,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
   const [workflowState, setWorkflowState] = useState<ProjectWorkflowState | null>(null);
   const workflowRef = useRef<ProjectWorkflowControls>(null);
   const workflowEntryRef = useRef<HTMLButtonElement | null>(null);
+  const boardTriggerRef = useRef<HTMLButtonElement | null>(null);
   const {
     canRedo,
     canUndo,
@@ -2507,6 +2508,8 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
   }, [workflowVisible, workspaceView, fitCanvas]);
 
   useEffect(() => {
+    if (workflowVisible && workspaceView === "board") return;
+
     function isSpaceKey(event: KeyboardEvent): boolean {
       return event.code === "Space" || event.key === " ";
     }
@@ -2819,8 +2822,8 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
                 </RadixDropdownMenu.Root>
                 <button ref={workflowEntryRef} className="workflow-entry" type="button" aria-pressed={workflowVisible && workspaceView === "tree"}
                   onClick={() => openWorkspaceView(workflowVisible && workspaceView === "tree" ? "free" : "tree")}>{language === "zh" ? "树模式" : "Tree mode"}</button>
-                {workflowVisible && <button className="workflow-entry" type="button" aria-pressed={workspaceView === "board"}
-                  onClick={() => openWorkspaceView(workspaceView === "board" ? "tree" : "board")}>{language === "zh" ? "看板" : "Board"}</button>}
+                {workflowVisible && <button ref={boardTriggerRef} className="workflow-entry" type="button" aria-haspopup="dialog"
+                  aria-expanded={workspaceView === "board"} onClick={() => openWorkspaceView("board")}>{language === "zh" ? "看板" : "Board"}</button>}
               </div>
               <div className="workflow-canvas-content" inert={workflowVisible}>
               <CanvasFlowSurface
@@ -2849,7 +2852,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
               </div>
               {workflowMounted && <ProjectWorkflow ref={workflowRef} key={project.path} projectName={project.name} projectPath={project.path}
                 visible={workflowVisible} view={workspaceView === "board" ? "board" : "tree"} onState={setWorkflowState}
-                panModeActive={panModeActive} onClose={() => {
+                panModeActive={panModeActive} boardTriggerRef={boardTriggerRef} onCloseBoard={() => openWorkspaceView("tree")} onClose={() => {
                   openWorkspaceView("free");
                   requestAnimationFrame(() => workflowEntryRef.current?.focus());
                 }} />}
