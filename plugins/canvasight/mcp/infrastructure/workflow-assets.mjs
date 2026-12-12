@@ -1,5 +1,22 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { WorkflowError, workflowReferencesFile } from "../domain/workflow.mjs";
+
+export async function resolveWorkflowArtifact(projectPath, relativeFile, workflow) {
+  const missing = () => new WorkflowError(404, "Artifact is unavailable in this project.", "workflow_artifact_missing");
+  if (typeof relativeFile !== "string" || !workflowReferencesFile(workflow, relativeFile)) throw missing();
+  const root = await fsp.realpath(projectPath);
+  try {
+    const real = await fsp.realpath(path.resolve(root, relativeFile));
+    const relative = path.relative(root, real);
+    if (!relative || relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative) || !(await fsp.stat(real)).isFile()) throw missing();
+    return real;
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw missing();
+    throw error;
+  }
+}
+
 
 export function createWorkflowAssetNormalizer({ HttpError, isPathInside, normalizeManagedGraphAsset, scatterAssetsDir, toRelativeProjectPath }) {
   async function normalizeWorkflowAssetAttachment(value, projectPath) {

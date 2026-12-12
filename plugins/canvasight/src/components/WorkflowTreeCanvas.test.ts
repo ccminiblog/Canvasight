@@ -49,6 +49,19 @@ describe("workflow canvas projection", () => {
     expect(next.nodes.find((node) => node.id === "c")?.data).toMatchObject({ blockerTitles: [] });
   });
 
+  it("places editable spec drafts beneath their real parent and uses the same approved spec for bound tickets", () => {
+    const content = { title: "Scope", body: "first", hash: "first" };
+    const spec = { id: "s", parentId: "i", title: "Scope", version: 1, revisions: [{ ...content, version: 1 }],
+      draft: { ...content, title: "Updated", body: "second", hash: "second" } };
+    const graph = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: { ...snapshot, specs: [spec],
+      tickets: snapshot.tickets.map(ticket => ({ ...ticket, specBinding: { specId: "s", version: 1 } })) }, focusCardId: "s" });
+    expect(graph.revealed).toEqual(new Set(["f", "i"]));
+    expect(graph.nodes.find(node => node.id === "s")?.data).toMatchObject({ kind: "spec", title: "Updated", body: "second" });
+    expect(graph.nodes.find(node => node.id === "a")?.data.spec).toBe(spec);
+    expect(graph.edges.find(edge => edge.target === "s")?.source).toBe("i");
+    expect(graph.nodes.find(node => node.id === "f")?.data.progress).toMatchObject({ total: 3 });
+  });
+
   it("opens only through features, then reveals or collapses each level", () => {
     expect(build(new Set()).nodes.map(node => node.id)).toEqual(["workflow-project-root", "f"]);
     expect(build(new Set(["f"])).nodes.map(node => node.id)).toEqual(["workflow-project-root", "f", "i"]);

@@ -49,6 +49,15 @@ export const SafeLink = Link.extend({
   }
 });
 
+/** Spec-local Markdown references activate workflow actions; keep the original href in the editor document for serialization. */
+export const SpecLink = SafeLink.extend({
+  renderHTML({ HTMLAttributes }) {
+    const href = String(HTMLAttributes.href ?? "");
+    if (/^https?:|^mailto:/i.test(href)) return ["a", mergeAttributes(this.options.HTMLAttributes, HTMLAttributes), 0];
+    return ["button", { type: "button", "data-spec-reference": href, class: "workflow-inline-link nodrag nopan" }, 0];
+  }
+});
+
 export const LegacyTaskMarker = Node.create({
   name: "legacyTaskMarker",
   group: "inline",

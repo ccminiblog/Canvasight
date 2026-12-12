@@ -5,10 +5,11 @@ import type { ConnectedNodeMenuAnchor, ConnectedNodeMenuRequest, CanvasActions }
 import { CanvasActionsProvider, useCanvasActions } from "../application/CanvasActionsContext";
 import type { Attachment, ScatterAssetNodeData, ScatterGroupNodeData, ScatterNode, ScatterTaskNodeData } from "../../shared/types";
 import { assetNodeHeight, assetNodeWidth, flowEdges, groupHeaderHeight, groupMinHeight, groupMinWidth, groupPadding, taskNodeHeight, taskNodeHorizontalGap, taskNodeWidth } from "../domain/canvasGraph";
-import { ticketProgress, type WorkflowCardKind, type WorkflowChange, type WorkflowGroup, type WorkflowSnapshot, type WorkflowTicket } from "../domain/projectWorkflow";
+import { specGate, ticketProgress, type WorkflowSpec, type WorkflowCardKind, type WorkflowChange, type WorkflowGroup, type WorkflowSnapshot, type WorkflowTicket } from "../domain/projectWorkflow";
 import { useI18n } from "../lib/i18n";
 import { CanvasFlowSurface } from "./CanvasFlowSurface";
 import { ConnectedNodeMenu, type ConnectedNodeMenuOption } from "./ConnectedNodeMenu";
+import { skillCheckMessage, ticketSpecMessage } from "./WorkflowSpecDetails";
 import { AssetNode } from "./AssetNode";
 import { GroupNode } from "./GroupNode";
 import { TaskNode } from "./TaskNode";
@@ -16,11 +17,12 @@ import { Icon } from "./ui/icon";
 import { IconButton } from "./ui/icon-button";
 import "../styles/workflow-tree.css";
 
-type CardKind = "project" | WorkflowCardKind;
-type AddOption = WorkflowCardKind | "draft";
-type EditCard = Extract<WorkflowChange, { action: "edit-card" }>;
+type CardKind = "project" | "spec" | WorkflowCardKind;
+type AddOption = WorkflowCardKind | "spec" | "draft";
+type StandardEdit = Extract<WorkflowChange, { action: "edit-card" }>;
+export type TreeEdit = StandardEdit | (Omit<StandardEdit, "kind"> & { kind: "spec"; spec: WorkflowSpec });
 const childKind = { project: "feature", feature: "issue", issue: "ticket" } as const;
-const cardIcon = { project: "folder-open", feature: "flag", issue: "stack", ticket: "tasks", note: "notepad" } as const;
+const cardIcon = { project: "folder-open", feature: "flag", issue: "stack", ticket: "tasks", note: "notepad", spec: "notepad" } as const;
 const projectNodeId = "workflow-project-root";
 const fitViewOptions = { padding: 0.14, maxZoom: 1 };
 const rowGap = 56;
@@ -28,16 +30,16 @@ const columnStride = taskNodeWidth + taskNodeHorizontalGap;
 const collapsedGroupSize = { width: 320, height: 72 };
 const labels = {
   zh: {
-    project: "项目", feature: "功能", issue: "Issue", ticket: "Ticket", note: "补充说明",
-    add: { feature: "新增功能", issue: "新增 Issue", ticket: "新增 Ticket", note: "新增补充说明" },
+    project: "项目", feature: "功能", issue: "Issue", ticket: "Ticket", note: "补充说明", spec: "规格",
+    add: { feature: "新增功能", issue: "新增 Issue", ticket: "新增 Ticket", note: "新增补充说明", spec: "新增规格" },
     draft: "AI 拆解", blocked: "受阻", waiting: "等待验收", criteria: "验收",
     complete: "已实现", canvas: "项目工作流树画布", missingCriteria: "请先填写验收条件",
     expand: "展开子卡", collapse: "折叠子卡", detail: "查看 Ticket 详情", start: "开始 Ticket",
     statuses: { todo: "未开始", in_progress: "开发中", in_review: "待验收", accepted: "已验收" }
   },
   en: {
-    project: "Project", feature: "Feature", issue: "Issue", ticket: "Ticket", note: "Note",
-    add: { feature: "Add feature", issue: "Add issue", ticket: "Add ticket", note: "Add note" },
+    project: "Project", feature: "Feature", issue: "Issue", ticket: "Ticket", note: "Note", spec: "Spec",
+    add: { feature: "Add feature", issue: "Add issue", ticket: "Add ticket", note: "Add note", spec: "Add spec" },
     draft: "AI draft", blocked: "Blocked", waiting: "Waiting for acceptance", criteria: "Acceptance",
     complete: "Implemented", canvas: "Project workflow tree canvas", missingCriteria: "Add acceptance criteria before starting",
     expand: "Expand child cards", collapse: "Collapse child cards", detail: "Open ticket details", start: "Start ticket",
@@ -53,6 +55,9 @@ type TreeCardData = ScatterTaskNodeData & {
   expanded: boolean;
   progress?: ReturnType<typeof ticketProgress>;
   ticket?: WorkflowTicket;
+  spec?: WorkflowSpec;
+  selectSpec?: () => void;
+  openSpecReference?: (href: string) => void;
   blockerTitles?: string[];
   toggle?: () => void;
   selectTicket?: () => void;
@@ -76,15 +81,17 @@ type GraphOptions = {
   revealCardIds?: readonly string[];
   onToggle?: (nodeId: string) => void;
   onSelect?: (ticket: WorkflowTicket) => void;
+  onSelectSpec?: (spec: WorkflowSpec) => void;
+  onSpecReference?: (sourcePath: string | undefined, href: string) => void;
   onStart?: (ticket: WorkflowTicket) => void;
   busy?: boolean;
 };
 
-type TreeProps = Pick<GraphOptions, "projectName" | "snapshot" | "onSelect" | "onStart" | "busy"> & {
+type TreeProps = Pick<GraphOptions, "projectName" | "snapshot" | "onSelect" | "onSelectSpec" | "onSpecReference" | "onStart" | "busy"> & {
   ref?: Ref<WorkflowTreeControls>;
   projectPath: string;
-  onAdd: (kind: WorkflowCardKind, parentId?: string) => void;
-  onEdit: (edit: EditCard) => Promise<void>;
+  onAdd: (kind: WorkflowCardKind | "spec", parentId?: string) => void;
+  onEdit: (edit: TreeEdit) => Promise<void>;
   onDraft: () => void;
   selectedTicketId?: string | null;
   focusCardId?: string | null;
@@ -112,7 +119,9 @@ export interface WorkflowTreeControls {
 function WorkflowTreeNode({ data, ...props }: NodeProps<TreeFlowNode>) {
   const { language } = useI18n();
   const copy = labels[language];
-  const blocked = data.ticket?.status === "todo" && Boolean(data.blockerTitles?.length);
+  const gatedSpec = data.ticket && specGate(data.ticket, data.spec);
+  const blocked = data.ticket?.status === "todo" && (Boolean(data.blockerTitles?.length) || Boolean(gatedSpec));
+  const zh = language === "zh";
   const missingCriteria = data.ticket?.status === "todo" && !data.ticket.acceptance.trim();
   const status = data.ticket ? blocked ? "blocked" : data.ticket.status : undefined;
   const progress = data.progress;
@@ -129,16 +138,23 @@ function WorkflowTreeNode({ data, ...props }: NodeProps<TreeFlowNode>) {
           <span aria-hidden="true">{data.expanded ? "−" : "+"}</span> {data.childCount}
         </button>}
       </div>
+      {data.kind === "spec" && data.spec && <button type="button" className="workflow-child-count nodrag nopan" onClick={data.selectSpec}>
+        {data.spec.version ? (zh ? "已批准" : "Approved") + " · v" + data.spec.version : (zh ? "待批准" : "Awaiting approval")}
+        {data.spec.draft && data.spec.version > 0 && (zh ? " · 有新草稿" : " · New draft")}
+        {" · "}{zh ? "查看规格" : "View spec"}
+      </button>}
+      {data.ticket?.specBinding && <small className={gatedSpec ? "workflow-blocked" : undefined}>{ticketSpecMessage(data.ticket, data.spec, zh)}</small>}
+      {data.ticket && (data.ticket.skillRun || data.ticket.skillCheck) && <small>{skillCheckMessage(data.ticket, zh)}</small>}
       {data.ticket && <p className="workflow-native-criterion">
-        <strong>{blocked ? copy.waiting : copy.criteria}</strong> {blocked ? data.blockerTitles?.join(" · ") : missingCriteria ? copy.missingCriteria : data.ticket.acceptance}
+        <strong>{data.blockerTitles?.length ? copy.waiting : copy.criteria}</strong> {data.blockerTitles?.length ? data.blockerTitles.join(" · ") : missingCriteria ? copy.missingCriteria : data.ticket.acceptance}
       </p>}
     </div>
   );
   return <TaskNode {...props} type="task" data={data} workflow={{ kind: data.kind, status, details,
-    hasParent: data.hasParent, hasChild: data.hasChild, canAdd: data.kind !== "note", onTitleFocused: data.onTitleFocused,
+    hasParent: data.hasParent, hasChild: data.hasChild, canAdd: data.kind !== "note" && data.kind !== "spec", onTitleFocused: data.onTitleFocused, onOpenSpecReference: data.openSpecReference,
     controls: data.ticket && <>
       {data.ticket.status === "todo" && <IconButton className="nodrag nopan" icon="play-1" filled={false} size="lg"
-        aria-label={copy.start} title={blocked ? `${copy.waiting}: ${data.blockerTitles?.join(" · ")}` : missingCriteria ? copy.missingCriteria : copy.start}
+        aria-label={copy.start} title={gatedSpec ? ticketSpecMessage(data.ticket, data.spec, zh) : blocked ? `${copy.waiting}: ${data.blockerTitles?.join(" · ")}` : missingCriteria ? copy.missingCriteria : copy.start}
         disabled={blocked || missingCriteria || data.busy} onClick={data.startTicket} />}
       <IconButton className="nodrag nopan" icon="dots-horizontal" filled={false} size="lg" aria-label={copy.detail} title={copy.detail} onClick={data.selectTicket} />
     </>
@@ -155,14 +171,18 @@ function WorkflowGroupNode({ data, ...props }: NodeProps<TreeGroupNode>) {
 
 const nodeTypes = { workflowCard: WorkflowTreeNode, workflowAsset: WorkflowAssetNode, workflowGroup: WorkflowGroupNode } as NodeTypes;
 
-export function projectWorkflowGraph({ projectName, snapshot, expanded, heights, focusCardId, revealCardIds, onToggle, onSelect, onStart, busy }: GraphOptions) {
+export function projectWorkflowGraph({ projectName, snapshot, expanded, heights, focusCardId, revealCardIds, onToggle, onSelect, onSelectSpec, onSpecReference, onStart, busy }: GraphOptions) {
   const nodes: TreeMemberNode[] = [];
   const edges: Edge[] = [];
-  type Branch = { id: string; kind: CardKind | "asset"; title: string; body: string; children: Branch[]; progress?: ReturnType<typeof ticketProgress>; ticket?: WorkflowTicket; asset?: Attachment };
+  type Branch = { id: string; kind: CardKind | "asset"; title: string; body: string; children: Branch[]; progress?: ReturnType<typeof ticketProgress>; ticket?: WorkflowTicket; spec?: WorkflowSpec; asset?: Attachment };
   const assetsFor = (id: string): Branch[] => (snapshot.assets ?? []).filter(asset => asset.parentId === id).map(({ id: assetId, attachment }) => ({
     id: assetId, kind: "asset", title: attachment.originalName, body: "", asset: attachment, children: []
   }));
   const supplementalCards = (id: string): Branch[] => [
+    ...(snapshot.specs ?? []).filter(spec => spec.parentId === id).map((spec): Branch => {
+      const text = spec.draft ?? spec.revisions.find(revision => revision.version === spec.version);
+      return { id: spec.id, kind: "spec", title: text?.title ?? spec.title, body: text?.body ?? "", spec, children: [] };
+    }),
     ...(snapshot.notes ?? []).filter(note => note.parentId === id).map((note): Branch => ({
       id: note.id, kind: "note", title: note.title, body: note.description, children: assetsFor(note.id)
     })),
@@ -242,7 +262,9 @@ export function projectWorkflowGraph({ projectName, snapshot, expanded, heights,
     nodes.push({ id, type: "workflowCard", connectable: false, selectable: true, ariaLabel: title, position,
       data: {
         kind, title, body, hasParent: depth > 0, hasChild: shown.length > 0, childCount: count, expanded: isRoot ? branchOpen("root-notes") : isExpanded(branch),
-        progress: branch.progress, ticket, blockerTitles: ticket?.dependsOn.filter(dep => !accepted.has(dep)).map(dep => ticketTitles.get(dep) ?? dep),
+        progress: branch.progress, ticket, spec: branch.spec ?? (ticket?.specBinding ? snapshot.specs?.find(spec => spec.id === ticket.specBinding!.specId) : undefined),
+        openSpecReference: branch.spec && (href => onSpecReference?.(branch.spec!.draft?.path ?? branch.spec!.path, href)),
+        selectSpec: branch.spec && (() => onSelectSpec?.(branch.spec!)), blockerTitles: ticket?.dependsOn.filter(dep => !accepted.has(dep)).map(dep => ticketTitles.get(dep) ?? dep),
         attachments: [], effort: "medium", runMode: "node", busy,
         toggle: () => onToggle?.(isRoot ? "root-notes" : id),
         selectTicket: ticket && (() => onSelect?.(ticket)), startTicket: ticket && (() => onStart?.(ticket))
@@ -412,8 +434,8 @@ export function WorkflowTreeCanvas(props: TreeProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [locateId, setLocateId] = useState<string | null>(null);
   const [menu, setMenu] = useState<ConnectedNodeMenuRequest | null>(null);
-  const [optimistic, setOptimistic] = useState<Record<string, EditCard>>({});
-  const activeEdits = useRef(new Map<string, EditCard>());
+  const [optimistic, setOptimistic] = useState<Record<string, TreeEdit>>({});
+  const activeEdits = useRef(new Map<string, TreeEdit>());
   const reportedSelection = useRef<string[]>([]);
   const dragOrigin = useRef<{ id: string; position: XYPosition; group?: { members: Record<string, XYPosition>; previous: Record<string, XYPosition | null> } } | null>(null);
   const live = useRef({ props, nodes: new Map<string, TreeCardData>(), groups: new Map<string, TreeGroupNode>(), activeId: null as string | null });
@@ -457,8 +479,8 @@ export function WorkflowTreeCanvas(props: TreeProps) {
     if (revealGroup) setCollapsed(current => current.has(revealGroup) ? new Set([...current].filter(id => id !== revealGroup)) : current);
   }, [revealGroup]);
   const graph = useMemo(() => projectWorkflowGraph({ projectName: props.projectName, snapshot: props.snapshot, expanded, heights,
-    focusCardId: revealId, onToggle: toggle, onSelect: props.onSelect, onStart: props.onStart, busy: props.busy }),
-  [props.projectName, props.snapshot, props.onSelect, props.onStart, props.busy, expanded, heights, revealId, toggle]);
+    focusCardId: revealId, onToggle: toggle, onSelect: props.onSelect, onSelectSpec: props.onSelectSpec, onSpecReference: props.onSpecReference, onStart: props.onStart, busy: props.busy }),
+  [props.projectName, props.snapshot, props.onSelect, props.onSelectSpec, props.onSpecReference, props.onStart, props.busy, expanded, heights, revealId, toggle]);
   const positionedNodes = useMemo(() => graph.nodes.map(node => moved[node.id] ? { ...node, position: moved[node.id] } : node), [graph.nodes, moved]);
   const focusedCard = positionedNodes.find(node => node.id === focusCardId);
   const focusParent = positionedNodes.find(node => node.id === graph.edges.find(edge => edge.target === focusCardId)?.source);
@@ -555,7 +577,10 @@ export function WorkflowTreeCanvas(props: TreeProps) {
     beginNodeEdit(cardId) {
       const card = live.current.nodes.get(cardId);
       if (!card || activeEdits.current.has(cardId)) return;
-      activeEdits.current.set(cardId, { action: "edit-card", kind: card.kind, cardId, base: { title: card.title, description: card.body }, changes: {} });
+      const edit = { action: "edit-card" as const, cardId, base: { title: card.title, description: card.body }, changes: {} };
+      if (card.kind === "spec") {
+        if (card.spec) activeEdits.current.set(cardId, { ...edit, kind: "spec", spec: card.spec });
+      } else activeEdits.current.set(cardId, { ...edit, kind: card.kind });
     },
     updateNodeData(cardId, patch) {
       if (live.current.groups.has(cardId)) {
@@ -614,12 +639,12 @@ export function WorkflowTreeCanvas(props: TreeProps) {
     addChild: (anchor) => {
       const id = live.current.activeId;
       const activeCard = id ? live.current.nodes.get(id) : undefined;
-      editActions.requestConnectedNodeMenu(id && activeCard && activeCard.kind !== "note" ? id : projectNodeId, "right", anchor);
+      editActions.requestConnectedNodeMenu(id && activeCard && activeCard.kind !== "note" && activeCard.kind !== "spec" ? id : projectNodeId, "right", anchor);
     },
     locate: setLocateId
   }), [editActions]);
   const { features, issues, tickets, notes, assets } = props.snapshot;
-  const cardCount = features.length + issues.length + tickets.length + (notes?.length ?? 0) + (assets?.length ?? 0);
+  const cardCount = features.length + issues.length + tickets.length + (props.snapshot.specs?.length ?? 0) + (notes?.length ?? 0) + (assets?.length ?? 0);
   const previousCounts = useRef({ cards: cardCount, visible: nodes.length });
   useEffect(() => {
     const added = cardCount > previousCounts.current.cards && nodes.length > previousCounts.current.visible;
@@ -666,12 +691,13 @@ export function WorkflowTreeCanvas(props: TreeProps) {
 
   const menuCard = menu && live.current.nodes.get(menu.nodeId);
   const menuOptions: ConnectedNodeMenuOption<AddOption>[] = [];
-  if (menuCard && menuCard.kind !== "note") {
+  if (menuCard && menuCard.kind !== "note" && menuCard.kind !== "spec") {
     if (menuCard.kind !== "ticket") {
       const kind = childKind[menuCard.kind];
       menuOptions.push({ kind, label: copy.add[kind], icon: cardIcon[kind] });
     }
     menuOptions.push({ kind: "note", label: copy.add.note, icon: cardIcon.note });
+    if (menuCard.kind === "feature" || menuCard.kind === "issue") menuOptions.push({ kind: "spec", label: copy.add.spec, icon: cardIcon.spec });
     if (menuCard.kind === "project") menuOptions.push({ kind: "draft", label: copy.draft, icon: "tasks" });
   }
   return (

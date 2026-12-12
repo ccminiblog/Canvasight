@@ -3,6 +3,10 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Rea
 import type { XYPosition } from "@xyflow/react";
 import type { ConnectedNodeMenuAnchor } from "../application/CanvasActionsContext";
 import {
+  canStartTicket,
+  isSkillTicket,
+  specRelativePath,
+  specGate,
   parseFeatureDraft,
   pendingDependencies,
   ticketGroups,
@@ -14,12 +18,14 @@ import {
   type WorkflowAsset,
   type WorkflowGroup,
   type WorkflowSnapshot,
+  type WorkflowSpec,
   type WorkflowTicket
 } from "../domain/projectWorkflow";
 import { canvasightApi, WorkflowDeliveryUnknownError } from "../lib/canvasightApi";
 import { chooseCanvasFiles, filesToInputs } from "../infrastructure/fileInputs";
 import { useI18n } from "../lib/i18n";
-import { WorkflowTreeCanvas, type WorkflowTreeControls } from "./WorkflowTreeCanvas";
+import { SpecDetails, TicketSpecDetails, skillCheckMessage, ticketSpecMessage } from "./WorkflowSpecDetails";
+import { WorkflowTreeCanvas, type TreeEdit, type WorkflowTreeControls } from "./WorkflowTreeCanvas";
 
 const labels = {
   zh: {
@@ -69,7 +75,7 @@ const draftExample = '{\n  "title": "",\n  "description": "",\n  "issues": [{\n 
 const draftJson = (feature: FeatureDraft) => JSON.stringify(feature, null, 2);
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const latestSnapshot = (current: WorkflowSnapshot | null, incoming: WorkflowSnapshot) =>
-  (current?.revision ?? -1) > (incoming.revision ?? -1) ? current : incoming;
+  current?.revision !== undefined && incoming.revision !== undefined && current.revision >= incoming.revision ? current : incoming;
 
 interface DraftEditor {
   requestId: string;
@@ -93,6 +99,7 @@ export interface ProjectWorkflowState {
   zoom: number;
   selectedId: string | null;
   tickets: WorkflowTicket[];
+  specs?: WorkflowSpec[];
   canGroup: boolean;
   canUngroup: boolean;
 }
@@ -130,6 +137,9 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [description, setDescription] = useState("");
+  const [unsavedSpec, setUnsavedSpec] = useState<{ id: string; title: string; body: string } | null>(null);
+  const [selectedSpecVersion, setSelectedSpecVersion] = useState<number | undefined>();
+  const [selectedSpecId, setSelectedSpecId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [evidence, setEvidence] = useState("");
   const [editor, setEditor] = useState<DraftEditor | null>(null);
@@ -138,6 +148,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   const [canvasSelection, setCanvasSelection] = useState<string | null>(null);
   const [canvasSelectionIds, setCanvasSelectionIds] = useState<string[]>([]);
   const [criteria, setCriteria] = useState("");
+  const criteriaBase = useRef({ acceptance: "", dependsOn: [] as string[] });
   const [prerequisites, setPrerequisites] = useState<string[]>([]);
   const [zoom, setZoom] = useState(1);
   const [history, setHistory] = useState<{ undo: HistoryAction[]; redo: HistoryAction[] }>({ undo: [], redo: [] });
@@ -146,7 +157,6 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   const [restoreGroupPositions, setRestoreGroupPositions] = useState<Record<string, XYPosition | null> | null>(null);
   const treeRef = useRef<WorkflowTreeControls>(null);
   const [showJson, setShowJson] = useState(false);
-  const [waitingForDraft, setWaitingForDraft] = useState(0);
   const pending = useRef(false);
   const inlineSave = useRef<Promise<boolean> | null>(null);
   const loadGeneration = useRef(0);
@@ -178,30 +188,35 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     if (stagedId) setComposeOpen(true);
   }, [stagedId]);
   useEffect(() => {
-    if (!waitingForDraft || (stagedId && editor?.requestId === stagedId)) return;
-    const poll = window.setInterval(() => { if (!pending.current) void refresh(true); }, 1800);
-    const stop = window.setTimeout(() => setWaitingForDraft(0), 120000);
-    return () => {
-      window.clearInterval(poll);
-      window.clearTimeout(stop);
+    if (!visible) return;
+    let active = true;
+    let timer: number;
+    const poll = async () => {
+      if (!document.hidden && !pending.current) await refresh(true);
+      if (active) timer = window.setTimeout(poll, 2000);
     };
-  }, [editor?.requestId, refresh, stagedId, waitingForDraft]);
+    timer = window.setTimeout(poll, 2000);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [visible, refresh]);
 
   const parsed = editor ? parseFeatureDraft(editor.source, true) : null;
   const validDraft = editor ? parseFeatureDraft(editor.source) : null;
   const selected = snapshot?.tickets.find((ticket) => ticket.id === selectedId);
+  const selectedSpec = snapshot?.specs?.find(spec => spec.id === selectedSpecId);
+  const selectedBaseline = snapshot?.specs?.find(spec => spec.id === selected?.specBinding?.specId);
+  const gate = selected && specGate(selected, selectedBaseline);
+  const checkPending = selected && isSkillTicket(selected) && (selected.skillCheck?.result !== "passed" || selected.skillCheck.specVersion !== selected.specBinding?.version);
   const selectedBlocked = selected && snapshot ? pendingDependencies(selected, snapshot.tickets) : [];
   const nameFor = (id: string) => snapshot?.tickets.find((ticket) => ticket.id === id)?.title || id;
   const activeTicketId = view === "tree" ? canvasSelection : selectedId;
   const selectedMembers = canvasSelectionIds.filter(id => id !== "workflow-project-root" && !(snapshot?.groups ?? []).some(group => group.id === id));
   const canGroup = Boolean(snapshot && selectedMembers.length >= 2);
   const canUngroup = Boolean(snapshot?.groups?.some(group => canvasSelectionIds.includes(group.id) || group.memberIds.some(id => canvasSelectionIds.includes(id))));
-  const canRun = (ticket: WorkflowTicket) => ticket.status === "todo" && ticket.acceptance.trim().length > 0
-    && pendingDependencies(ticket, snapshot?.tickets ?? []).length === 0;
+  const canRun = (ticket: WorkflowTicket) => canStartTicket(ticket, snapshot?.tickets ?? [], snapshot?.specs);
 
   useEffect(() => {
     onState({ projectPath, undo: history.undo.length > 0, redo: history.redo.length > 0, busy, zoom,
-      selectedId: activeTicketId, tickets: snapshot?.tickets ?? [], canGroup, canUngroup });
+      selectedId: activeTicketId, tickets: snapshot?.tickets ?? [], specs: snapshot?.specs, canGroup, canUngroup });
   }, [projectPath, onState, history, busy, zoom, activeTicketId, snapshot, canGroup, canUngroup]);
 
   const updateSelection = useCallback((id: string | null, ids: string[] = []) => {
@@ -211,24 +226,43 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
 
   function select(ticket: WorkflowTicket) {
     if (pending.current) return;
+    setSelectedSpecId(null);
     setSelectedId(ticket.id);
     setComposeOpen(false);
     setEvidence(ticket.evidence || "");
+    criteriaBase.current = { acceptance: ticket.acceptance, dependsOn: ticket.dependsOn };
     setCriteria(ticket.acceptance);
     setPrerequisites(ticket.dependsOn);
   }
 
   function openComposer() {
     if (pending.current) return;
+    setSelectedSpecId(null);
     setSelectedId(null);
     setComposeOpen(true);
   }
 
-  function addCard(kind: WorkflowCardKind, parentId?: string) {
+  function selectSpec(spec: WorkflowSpec, version?: number) {
     if (pending.current) return;
     setSelectedId(null);
     setComposeOpen(false);
+    setSelectedSpecVersion(version);
+    setSelectedSpecId(spec.id);
+  }
+
+  function addCard(kind: WorkflowCardKind | "spec", parentId?: string) {
+    if (pending.current) return;
+    setSelectedId(null);
+    setSelectedSpecId(null);
+    setComposeOpen(false);
     void transact(async () => {
+      if (kind === "spec" && parentId) {
+        const id = "workflow-spec-" + nanoid();
+        await change({ action: "sync-spec", specId: id, parentId, title: language === "zh" ? "新规格" : "New spec", body: "" });
+        setFocusCardId(id);
+        return;
+      }
+      if (kind === "spec") return;
       const title = { feature: copy.createFeature, issue: copy.createIssue, ticket: copy.createTicket, note: copy.createNote }[kind];
       const next = await change({ action: "add-card", requestId: nanoid(), kind, parentId, title, description: "", inline: true });
       const collection = { feature: next.features, issue: next.issues, ticket: next.tickets, note: next.notes }[kind];
@@ -240,6 +274,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   }
 
   function closeInspector() {
+    setSelectedSpecId(null);
     setSelectedId(null);
     setComposeOpen(false);
   }
@@ -359,10 +394,18 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     return next;
   }
 
-  function editCard(command: Extract<WorkflowChange, { action: "edit-card" }>): Promise<void> {
+  function editCard(command: TreeEdit): Promise<void> {
     const save = (inlineSave.current ?? Promise.resolve()).then(async () => {
       try {
         setError("");
+        if (command.kind === "spec") {
+          const spec = command.spec;
+          await change({ action: "sync-spec", specId: spec.id, parentId: spec.parentId,
+            title: command.changes.title ?? command.base.title ?? spec.title, body: command.changes.description ?? command.base.description ?? "",
+            path: spec.draft?.path ?? spec.path, baseVersion: spec.version, baseDraftHash: spec.draft?.hash });
+          setUnsavedSpec(previous => previous?.id === spec.id ? null : previous);
+          return true;
+        }
         const next = await change(command);
         const saved = command.kind === "project" ? next.project
           : [...next.features, ...next.issues, ...next.tickets, ...(next.notes ?? [])].find(card => card.id === command.cardId);
@@ -373,6 +416,13 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
         remember({ type: "edit", command: { ...command, base, changes } });
         return true;
       } catch (error) {
+        if (command.kind === "spec") {
+          setUnsavedSpec({ id: command.spec.id, title: command.changes.title ?? command.base.title ?? command.spec.title,
+            body: command.changes.description ?? command.base.description ?? "" });
+          setSelectedSpecId(command.spec.id);
+          setSelectedId(null);
+          setComposeOpen(false);
+        }
         setError(errorMessage(error));
         await refresh(true);
         return false;
@@ -399,7 +449,6 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     ].join("\n\n");
     void transact(async () => {
       await canvasightApi.sendFollowUpMessage({ prompt, content: [{ type: "text", text: prompt }] });
-      setWaitingForDraft(Date.now());
       setNotice(copy.generating);
       await refresh(true);
     });
@@ -410,7 +459,6 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     void transact(async () => {
       await change({ action: "commit", requestId: editor.requestId, feature: validDraft });
       setEditor(null);
-      setWaitingForDraft(0);
       setDescription("");
       setComposeOpen(false);
     });
@@ -421,7 +469,6 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     void transact(async () => {
       if (editor.staged) await change({ action: "discard", requestId: editor.requestId });
       setEditor(null);
-      setWaitingForDraft(0);
       setComposeOpen(false);
     });
   }
@@ -430,7 +477,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     void transact(async () => {
       const save = inlineSave.current;
       if (save && !await save) return;
-      const result = await canvasightApi.startWorkflowTicket(projectPath, ticket.id);
+      const result = await canvasightApi.startWorkflowTicket(projectPath, ticket.id, ticket.specBinding?.version);
       if (result.workflow) {
         const next = result.workflow;
         setSnapshot(current => latestSnapshot(current, next));
@@ -443,8 +490,9 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   function saveCriteria(ticket: WorkflowTicket) {
     void transact(async () => {
       await change({ action: "edit-card", kind: "ticket", cardId: ticket.id,
-        base: { acceptance: ticket.acceptance, dependsOn: ticket.dependsOn },
+        base: criteriaBase.current,
         changes: { acceptance: criteria.trim(), dependsOn: prerequisites } });
+      criteriaBase.current = { acceptance: criteria.trim(), dependsOn: prerequisites };
     });
   }
 
@@ -468,19 +516,46 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   function decide(ticket: WorkflowTicket, action: WorkflowDecision) {
     void transact(async () => {
       if (action === "submit") {
-        await change({ action, ticketId: ticket.id, evidence: evidence.trim() });
+        await change({ action, ticketId: ticket.id, evidence: evidence.trim(), specVersion: ticket.specBinding?.version });
       } else {
-        await change({ action, ticketId: ticket.id, reviewVersion: ticket.reviewVersion ?? 0 });
+        await change({ action, ticketId: ticket.id, reviewVersion: ticket.reviewVersion ?? 0, specVersion: ticket.specBinding?.version });
         if (action === "return") setEvidence(ticket.evidence || "");
       }
     });
   }
 
+  function specAction(command: WorkflowChange) {
+    void transact(async () => { if (inlineSave.current && !await inlineSave.current) return; await change(command); });
+  }
+
+  function openArtifact(path: string) {
+    void canvasightApi.openWorkflowArtifact(projectPath, path).catch(error => setError(errorMessage(error)));
+  }
+
+  function openSpecReference(sourcePath: string | undefined, href: string) {
+    const path = specRelativePath(sourcePath, href);
+    if (!path) { setError(language === "zh" ? "该引用没有可定位的项目路径。" : "This reference has no project-relative path."); return; }
+    const linked = snapshot?.tickets.find(ticket => (ticket.skillSource?.path ?? ticket.specBinding?.path) === path);
+    if (linked) {
+      select(linked);
+      if (view === "tree") treeRef.current?.locate(linked.id);
+    } else openArtifact(path);
+  }
+
   function card(ticket: WorkflowTicket) {
-    const blocked = ticket.status === "todo" && pendingDependencies(ticket, snapshot?.tickets ?? []).length > 0;
+    const spec = snapshot?.specs?.find(item => item.id === ticket.specBinding?.specId);
+    const specMessage = ticketSpecMessage(ticket, spec, language === "zh");
+    const checkMessage = skillCheckMessage(ticket, language === "zh");
+    const blockers = pendingDependencies(ticket, snapshot?.tickets ?? []);
+    const blocked = ticket.status === "todo" && !canRun(ticket);
     return (
       <button type="button" className="workflow-ticket" onClick={() => select(ticket)} aria-pressed={selectedId === ticket.id}>
-        <span>{ticket.title}</span>
+        <span className="workflow-ticket-info"><span>{ticket.title}</span>
+          {specMessage && <small className={specGate(ticket, spec) ? "workflow-blocked" : undefined}>{specMessage}</small>}
+          {checkMessage && <small>{checkMessage}</small>}
+          {ticket.status === "todo" && blockers.length > 0 && <small>{copy.pending} · {blockers.map(nameFor).join(" · ")}</small>}
+          {ticket.status === "todo" && !ticket.acceptance.trim() && <small>{copy.criterionMissing}</small>}
+        </span>
         <small className={"workflow-state workflow-state-" + (blocked ? "blocked" : ticket.status)}>
           {blocked ? copy.blocked : status[ticket.status]}
         </small>
@@ -492,7 +567,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     <section className="project-workflow" aria-label={copy.panel} hidden={!visible} inert={!visible} onKeyDown={(event) => {
       if (event.key === "Escape" && !busy && !event.defaultPrevented && !event.nativeEvent.isComposing) {
         event.stopPropagation();
-        if (selected || composeOpen) closeInspector();
+        if (selected || selectedSpec || composeOpen) closeInspector();
         else onClose();
       }
     }}>
@@ -508,7 +583,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
               onMoveCard={(id, from, to) => remember({ type: "move", id, from, to })}
               onMoveGroup={(from, to) => remember({ type: "move-group", from, to })}
               restoreGroupPositions={restoreGroupPositions}
-              onStart={start} busy={busy} onSelect={select} selectedTicketId={selectedId} onDraft={openComposer} />
+              onStart={start} busy={busy} onSelect={select} onSelectSpec={selectSpec} onSpecReference={openSpecReference} selectedTicketId={selectedId} onDraft={openComposer} />
           </div>}
           {snapshot && view === "board" && <div className="workflow-board" aria-label={copy.board}>
             {ticketGroups(snapshot.tickets).map((column) => (
@@ -528,7 +603,8 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
             {!snapshot && !error && <p aria-live="polite">{copy.loading}</p>}
           </div>
         </div>
-        {composeOpen && !selected && <aside className="workflow-detail workflow-editor" aria-label={copy.newFeature}>
+        {selectedSpec && <SpecDetails spec={selectedSpec} initialVersion={selectedSpecVersion} onReference={openSpecReference} unsaved={unsavedSpec?.id === selectedSpec.id ? unsavedSpec : null} tickets={snapshot!.tickets} busy={busy} onAction={specAction} onOpen={openArtifact} onSelectTicket={ticket => { select(ticket); if (view === "tree") treeRef.current?.locate(ticket.id); }} onClose={closeInspector} />}
+        {composeOpen && !selected && !selectedSpec && <aside className="workflow-detail workflow-editor" aria-label={copy.newFeature}>
           <header><h2>{copy.newFeature}</h2><button type="button" aria-label={copy.closePanel} onClick={closeInspector} disabled={busy}>×</button></header>
           <form className="workflow-composer" onSubmit={(event) => { event.preventDefault(); generate(); }}>
             <label>{copy.newFeature}<textarea rows={2} placeholder={copy.description} value={description} onChange={(event) => setDescription(event.currentTarget.value)} /></label>
@@ -564,6 +640,11 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
             <header><h2>{selected.title}</h2><button type="button" aria-label={language === "zh" ? "关闭 Ticket 详情" : "Close ticket detail"} onClick={() => setSelectedId(null)}>×</button></header>
             <p>{status[selected.status]}</p>
             {selectedBlocked.length > 0 && <p className="workflow-blocked">{copy.pending}：{selectedBlocked.map(nameFor).join("、")}</p>}
+            {gate && <p className="workflow-blocked">{ticketSpecMessage(selected, selectedBaseline, language === "zh")}</p>}
+            {selected.status === "in_progress" && isSkillTicket(selected) && <p className="workflow-notice">
+              {language === "zh" ? "下一步：按当前规格运行检查并提交结果，通过后进入人工验收。" : "Run checks against the current spec and record the result to request human review."}
+            </p>}
+            <TicketSpecDetails ticket={selected} specs={snapshot?.specs ?? []} busy={busy} onOpen={openArtifact} onAction={specAction} onOpenSpec={(spec, version) => { selectSpec(spec, version); if (view === "tree") treeRef.current?.locate(spec.id); }} />
             <WorkflowField label={copy.ticketDescription}>{selected.description}</WorkflowField>
             {selected.status === "todo" ? <form className="workflow-card-form" onSubmit={event => { event.preventDefault(); saveCriteria(selected); }}>
               <label>{copy.acceptance}<textarea rows={3} placeholder={copy.criterionMissing} value={criteria} onChange={event => setCriteria(event.currentTarget.value)} /></label>
@@ -579,16 +660,16 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
               </fieldset>}
               <div className="workflow-actions"><button type="submit" disabled={busy || (criteria.trim() === selected.acceptance && prerequisites.join() === selected.dependsOn.join())}>{copy.saveCriteria}</button></div>
             </form> : <WorkflowField label={copy.acceptance}>{selected.acceptance}</WorkflowField>}
-            {selected.status === "in_progress" && (
+            {selected.status === "in_progress" && !isSkillTicket(selected) && (
               <label>{copy.evidence}<textarea rows={4} placeholder={copy.reason} value={evidence} onChange={(event) => setEvidence(event.currentTarget.value)} /></label>
             )}
             {selected.status !== "in_progress" && selected.evidence && <WorkflowField label={copy.evidence}>{selected.evidence}</WorkflowField>}
             <div className="workflow-actions">
               {selected.status === "todo" && <button type="button" className="workflow-primary" onClick={() => start(selected)} disabled={busy || !canRun(selected)}>{copy.start}</button>}
-              {selected.status === "in_progress" && <button type="button" className="workflow-primary" onClick={() => decide(selected, "submit")} disabled={busy || !evidence.trim()}>{copy.submit}</button>}
+              {selected.status === "in_progress" && !isSkillTicket(selected) && <button type="button" className="workflow-primary" onClick={() => decide(selected, "submit")} disabled={busy || !evidence.trim() || Boolean(gate || checkPending)}>{copy.submit}</button>}
               {selected.status === "in_review" && <>
                 <button type="button" onClick={() => decide(selected, "return")} disabled={busy}>{copy.return}</button>
-                <button type="button" className="workflow-primary" onClick={() => decide(selected, "accept")} disabled={busy}>{copy.accept}</button>
+                <button type="button" className="workflow-primary" onClick={() => decide(selected, "accept")} disabled={busy || Boolean(gate || checkPending)}>{copy.accept}</button>
               </>}
             </div>
           </aside>

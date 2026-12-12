@@ -332,3 +332,36 @@
     inset-block-end: auto;
   }
 }
+
+.workflow-ticket-info, .workflow-spec-section {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.workflow-ticket-info small { color: var(--color-text-subtle); }
+.workflow-ticket-info .workflow-blocked { color: var(--color-warning-hover); }
+.workflow-spec-section:empty { display: none; }
+.workflow-spec-text, .workflow-spec-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-spec-diff pre { margin: 6px 0; font: inherit; }
+.workflow-spec-diff del { color: var(--color-negative); }
+.workflow-spec-diff ins { color: var(--color-positive); }
+.workflow-file-link { text-align: start; overflow-wrap: anywhere; }
+.task-node[data-workflow-kind="spec"] .workflow-native-kind { color: var(--color-text-link); }
+
+.workflow-skill-history { padding-inline-start: 1.2rem; }
+.workflow-skill-history li { margin-block: .45rem; }
+
+.project-workflow button.workflow-inline-link {
+  display: inline;
+  color: var(--color-text-link);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  min-height: 0;
+  padding: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.workflow-local-actor { display: block; overflow-wrap: anywhere; color: var(--color-text-subtle); }

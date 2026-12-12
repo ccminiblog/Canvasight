@@ -21,6 +21,46 @@ export interface WorkflowTicket extends WorkflowCard {
   status: TicketStatus;
   evidence?: string;
   reviewVersion?: number;
+  specBinding?: { specId: string; version: number; path?: string };
+  skillSource?: { path: string };
+  decisions?: Array<WorkflowLocalActor & {
+    action: "ack" | "accept" | "return"; fromVersion?: number; toVersion?: number;
+    specVersion?: number; reviewVersion?: number; evidence?: string;
+  }>;
+  skillRun?: WorkflowSkillRun;
+  skillEvents?: Array<WorkflowSkillRun & { action: "skill-start" | "skill-output" | "skill-check"; result?: "failed" | "passed" }>;
+  skillCheck?: WorkflowSkillRun & { result: "failed" | "passed" };
+}
+
+export interface WorkflowSkillRun {
+  runId: string;
+  skill: string;
+  specVersion?: number;
+  path?: string;
+  summary?: string;
+}
+
+export interface WorkflowLocalActor {
+  account: string;
+  sessionId: string;
+  at: string;
+}
+
+export interface WorkflowSpecText {
+  title: string;
+  path?: string;
+  body: string;
+  hash: string;
+}
+
+export interface WorkflowSpec {
+  id: string;
+  parentId: string;
+  title: string;
+  path?: string;
+  version: number;
+  draft?: WorkflowSpecText;
+  revisions: Array<WorkflowSpecText & { version: number; approval?: WorkflowLocalActor }>;
 }
 
 export interface WorkflowAsset {
@@ -59,6 +99,7 @@ export interface WorkflowSnapshot {
   issues: WorkflowIssue[];
   tickets: WorkflowTicket[];
   notes?: Array<WorkflowCard & { parentId: string }>;
+  specs?: WorkflowSpec[];
   assets?: WorkflowAsset[];
   groups?: WorkflowGroup[];
   draft?: { requestId: string; feature: FeatureDraft } | null;
@@ -68,6 +109,10 @@ export type WorkflowDecision = "submit" | "accept" | "return";
 export type WorkflowCardKind = "feature" | "issue" | "ticket" | "note";
 export type WorkflowCardText = { title?: string; description?: string; acceptance?: string; dependsOn?: string[] };
 export type WorkflowChange = { expectedRevision?: number } & (
+  | { action: "sync-spec"; specId: string; parentId: string; title: string; body: string; path?: string; baseVersion?: number; baseDraftHash?: string }
+  | { action: "approve-spec"; specId: string; baseVersion: number; draftHash: string }
+  | { action: "bind-spec"; ticketId: string; specId: string; version: number }
+  | { action: "ack-spec"; ticketId: string; specId: string; version: number; baseVersion: number }
   | { action: "add-assets"; requestId: string; parentId?: string; attachments: Attachment[] }
   | { action: "replace-asset"; assetId: string; attachment: Attachment }
   | { action: "remove-asset"; assetId: string }
@@ -81,13 +126,47 @@ export type WorkflowChange = { expectedRevision?: number } & (
   | { action: "edit-card"; kind: WorkflowCardKind | "project"; cardId: string; base: WorkflowCardText; changes: WorkflowCardText }
   | { action: "commit"; requestId: string; feature: FeatureDraft }
   | { action: "discard"; requestId: string }
-  | { action: "submit"; ticketId: string; evidence: string }
-  | { action: "accept" | "return"; ticketId: string; reviewVersion: number }
+  | { action: "submit"; ticketId: string; evidence: string; specVersion?: number }
+  | { action: "accept" | "return"; ticketId: string; reviewVersion: number; specVersion?: number }
 );
 
 export function pendingDependencies(ticket: WorkflowTicket, tickets: WorkflowTicket[]): string[] {
   const accepted = new Set(tickets.filter((candidate) => candidate.status === "accepted").map((candidate) => candidate.id));
   return ticket.dependsOn.filter((id) => !accepted.has(id));
+}
+
+/** Resolve a Markdown file reference relative to the document. Only project-local paths can be registered artifacts. */
+export function specRelativePath(sourcePath: string | undefined, href: string): string | undefined {
+  let decoded: string;
+  try { decoded = decodeURIComponent(href.split(/[?#]/, 1)[0]); } catch { return; }
+  if (!decoded || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(decoded) || /[\\\u0000-\u001f\u007f]/u.test(decoded)) return;
+  const parts = sourcePath?.split("/").slice(0, -1) ?? [];
+  for (const part of decoded.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (!parts.length) return;
+      parts.pop();
+    } else parts.push(part);
+  }
+  return parts.join("/") || undefined;
+}
+
+export function isSkillTicket(ticket: WorkflowTicket) {
+  return Boolean(ticket.skillSource || ticket.skillRun || ticket.skillCheck);
+}
+
+/** An accepted ticket retains the baseline of its historical acceptance. */
+export function specGate(ticket: WorkflowTicket, spec: WorkflowSpec | undefined): "pending" | "stale" | undefined {
+  const binding = ticket.specBinding;
+  if (!binding || ticket.status === "accepted") return;
+  if (!spec?.version) return "pending";
+  if (binding.version !== spec.version) return "stale";
+}
+
+export function canStartTicket(ticket: WorkflowTicket, tickets: WorkflowTicket[], specs?: WorkflowSpec[]) {
+  return ticket.status === "todo" && Boolean(ticket.acceptance.trim())
+    && !pendingDependencies(ticket, tickets).length
+    && !specGate(ticket, specs?.find(candidate => candidate.id === ticket.specBinding?.specId));
 }
 
 export function ticketProgress(tickets: WorkflowTicket[]) {

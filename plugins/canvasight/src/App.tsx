@@ -111,7 +111,7 @@ import {
 } from "./components/CanvasToolbars";
 import { RightDrawer } from "./components/RightDrawer";
 import { ProjectWorkflow, type ProjectWorkflowControls, type ProjectWorkflowState } from "./components/ProjectWorkflow";
-import { pendingDependencies } from "./domain/projectWorkflow";
+import { canStartTicket } from "./domain/projectWorkflow";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StartupFailurePanel } from "./components/StartupFailurePanel";
 import { WorkspaceStartupSkeleton } from "./components/WorkspaceStartupSkeleton";
@@ -443,9 +443,8 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
   })), [workflowTickets]);
   const canRunWorkflowTicket = useCallback((id: string) => {
     const ticket = workflowTickets?.find(item => item.id === id);
-    return Boolean(ticket && !activeWorkflow?.busy && ticket.status === "todo" && ticket.acceptance.trim()
-      && pendingDependencies(ticket, workflowTickets ?? []).length === 0);
-  }, [activeWorkflow?.busy, workflowTickets]);
+    return Boolean(ticket && !activeWorkflow?.busy && canStartTicket(ticket, workflowTickets ?? [], activeWorkflow?.specs));
+  }, [activeWorkflow?.busy, activeWorkflow?.specs, workflowTickets]);
   const canToggleMarkdown = Boolean(project && (selectedNode || markdownNode || drawer === "markdown"));
   const canRun = Boolean(project && selectedNode && (
     selectedNode.type === "task"
@@ -2473,6 +2472,19 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
     setDrawer(null);
     setSpacePanActive(false);
   }, [project, setDrawer]);
+
+  const initialWorkflowTicket = useRef(new URLSearchParams(window.location.search).get("workflowTicket"));
+  useEffect(() => {
+    if (!project || !initialWorkflowTicket.current) return;
+    if (!workflowMounted) {
+      openWorkspaceView("tree");
+    } else if (workflowTickets?.some(ticket => ticket.id === initialWorkflowTicket.current)) {
+      const id = initialWorkflowTicket.current;
+      initialWorkflowTicket.current = null;
+      workflowRef.current?.select(id);
+      workflowRef.current?.locate(id);
+    }
+  }, [project, workflowMounted, workflowTickets, openWorkspaceView]);
 
   const toggleActiveMarkdown = useCallback(() => {
     if (!workflowVisible) toggleMarkdownDrawer();

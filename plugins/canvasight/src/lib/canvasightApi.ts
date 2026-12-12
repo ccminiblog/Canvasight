@@ -51,6 +51,7 @@ export interface RunPayload {
   sessionId: string;
   threadName: string;
   workflowTicketId?: string;
+  specVersion?: number;
 }
 
 export interface RunResponse {
@@ -1046,9 +1047,16 @@ export const canvasightApi = {
     });
   },
 
-  startWorkflowTicket(projectPath: string, ticketId: string): Promise<RunResponse> {
+  openWorkflowArtifact(projectPath: string, path: string): Promise<unknown> {
+    return requestSessionJson("/workflow-artifact", {
+      method: "POST", body: JSON.stringify({ projectPath, path })
+    });
+  },
+
+  startWorkflowTicket(projectPath: string, ticketId: string, specVersion?: number): Promise<RunResponse> {
     const payload: RunPayload = {
       workflowTicketId: ticketId,
+      specVersion,
       projectPath,
       sessionId: this.sessionId,
       runMode: "node",

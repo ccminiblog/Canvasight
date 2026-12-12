@@ -18196,6 +18196,181 @@ function createToolCatalog({
 
 // mcp/domain/workflow.mjs
 import crypto from "node:crypto";
+
+// mcp/domain/workflow-skill-import.mjs
+import { createHash } from "node:crypto";
+var sourceFields = ["title", "description", "acceptance", "dependsOn"];
+var same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+function requestId(kind, key) {
+  return "skill-import-".concat(kind, "-").concat(createHash("sha256").update(key).digest("hex"));
+}
+function syncSkillTickets(workflow, input, { addCard: addCard2, editCard: editCard2, updateWorkflow: updateWorkflow2, WorkflowError: WorkflowError2 }) {
+  const invalid = (message) => new WorkflowError2(400, message, "invalid_workflow_input");
+  const conflict2 = (message, details) => new WorkflowError2(409, message, "workflow_skill_source_conflict", details);
+  function text(value, field) {
+    if (typeof value !== "string" || !value.trim()) throw invalid("Provide a nonempty ".concat(field, "."));
+    return value.trim();
+  }
+  function sourcePath(value) {
+    const path4 = text(value, "Ticket source path");
+    if (!/\.md$/i.test(path4) || /[\\:\x00-\x1f]/u.test(path4) || path4.split("/").some((part) => !part || part === "." || part === "..")) {
+      throw invalid("Use a normalized, project-relative Markdown path for each Ticket.");
+    }
+    return path4;
+  }
+  if (!Array.isArray(input.items) || !input.items.length) throw invalid("Provide at least one source Ticket.");
+  const next = structuredClone(workflow);
+  const spec = next.specs?.find(({ id }) => id === input.specId);
+  if (!spec) throw new WorkflowError2(404, "Spec was not found in this project.", "workflow_spec_not_found");
+  const defaultIssue = input.defaultIssueId;
+  if (defaultIssue !== void 0 && !next.issues.some((issue2) => issue2.id === defaultIssue)) {
+    throw invalid("The default Issue must exist in this project.");
+  }
+  function issueForNewTicket(item) {
+    if (item.issueId !== void 0) return text(item.issueId, "Issue ID");
+    if (defaultIssue) return defaultIssue;
+    if (next.issues.some((issue3) => issue3.id === spec.parentId)) return spec.parentId;
+    const existing = next.issues.find((issue3) => issue3.skillSourceSpecId === spec.id);
+    if (existing) return existing.id;
+    const made = addCard2(next, {
+      kind: "issue",
+      parentId: spec.parentId,
+      title: spec.title,
+      description: spec.title,
+      requestId: requestId("issue", spec.id)
+    });
+    if (!made) throw conflict2("The previously created Issue is missing. Specify a parent Issue.");
+    const issue2 = next.issues.at(-1);
+    issue2.skillSourceSpecId = spec.id;
+    return issue2.id;
+  }
+  const byPath = /* @__PURE__ */ new Map();
+  const byId = new Map(next.tickets.map((ticket) => [ticket.id, ticket]));
+  for (const ticket of next.tickets) {
+    const path4 = ticket.skillSource?.path ?? ticket.specBinding?.path;
+    if (!path4) continue;
+    if (byPath.has(path4)) throw conflict2("Two existing Tickets claim the same source path.", { path: path4 });
+    byPath.set(path4, ticket);
+  }
+  const claimedPaths = /* @__PURE__ */ new Set();
+  const claimedIds = /* @__PURE__ */ new Set();
+  const plan = input.items.map((item) => {
+    const path4 = sourcePath(item?.path);
+    if (claimedPaths.has(path4)) throw invalid("Duplicate Ticket source path: ".concat(path4, "."));
+    claimedPaths.add(path4);
+    const fields = {
+      title: text(item.title, "Ticket title"),
+      description: text(item.description, "Ticket description"),
+      acceptance: text(item.acceptance, "Ticket acceptance")
+    };
+    if (!Array.isArray(item.dependsOn)) throw invalid("Ticket prerequisites must be a list of source paths or Ticket IDs.");
+    let ticket = byPath.get(path4);
+    if (item.ticketId !== void 0) {
+      const explicit = byId.get(text(item.ticketId, "Ticket ID"));
+      if (!explicit) throw invalid("The explicitly referenced Ticket does not exist in this project.");
+      if (ticket && ticket.id !== explicit.id) throw conflict2("The source path already belongs to another Ticket.", { path: path4 });
+      ticket = explicit;
+    }
+    const isNew = !ticket;
+    if (isNew) {
+      const made = addCard2(next, {
+        kind: "ticket",
+        ...fields,
+        parentId: issueForNewTicket(item),
+        dependsOn: [],
+        requestId: requestId("ticket", path4)
+      });
+      if (!made) throw conflict2("The previously imported Ticket is missing. Restore its card.", { path: path4 });
+      ticket = next.tickets.at(-1);
+      byId.set(ticket.id, ticket);
+    } else {
+      const priorPath = ticket.skillSource?.path ?? ticket.specBinding?.path;
+      if (priorPath && priorPath !== path4 || ticket.specBinding && ticket.specBinding.specId !== spec.id) {
+        throw conflict2("The Ticket is bound to a different source or Spec.", { ticketId: ticket.id, path: path4 });
+      }
+      if (item.issueId !== void 0 && item.issueId !== ticket.issueId) {
+        throw conflict2("The Ticket belongs to a different Issue.", { ticketId: ticket.id, path: path4 });
+      }
+      if (!priorPath && fields.title !== ticket.title && item.issueId === void 0) {
+        throw conflict2("Confirm the parent Issue to adopt a Ticket whose title differs.", { ticketId: ticket.id, path: path4 });
+      }
+    }
+    if (claimedIds.has(ticket.id)) throw invalid("Multiple source paths refer to the same Ticket in this batch.");
+    claimedIds.add(ticket.id);
+    byPath.set(path4, ticket);
+    return { ticket, path: path4, fields, dependencyRefs: item.dependsOn, isNew };
+  });
+  let changed = false;
+  for (const entry of plan) {
+    const { fields, ticket, path: path4 } = entry;
+    fields.dependsOn = entry.dependencyRefs.map((ref) => {
+      const raw = text(ref, "Ticket prerequisite");
+      const prerequisite = raw.startsWith("workflow-ticket-") ? byId.get(raw) : byPath.get(sourcePath(raw));
+      if (!prerequisite) throw invalid("Unknown prerequisite: ".concat(raw, "."));
+      return prerequisite.id;
+    }).sort();
+    if (new Set(fields.dependsOn).size !== fields.dependsOn.length || fields.dependsOn.includes(ticket.id)) {
+      throw invalid("A Ticket cannot depend on itself or repeat a prerequisite.");
+    }
+    const previous = ticket.skillSource?.base;
+    const current = {
+      title: ticket.title,
+      description: ticket.description,
+      acceptance: ticket.acceptance,
+      dependsOn: [...ticket.dependsOn].sort()
+    };
+    if (!entry.isNew && !previous && !same(current.dependsOn, fields.dependsOn)) {
+      throw conflict2("The adopted Ticket has different prerequisites. Reconcile them before importing.", { ticketId: ticket.id, path: path4 });
+    }
+    const edits = {};
+    const adopted = { ...ticket.skillSource?.adopted };
+    if (!entry.isNew && !previous) {
+      for (const field of sourceFields) {
+        if (!same(current[field], fields[field])) adopted[field] = current[field];
+      }
+    }
+    if (entry.isNew) edits.dependsOn = fields.dependsOn;
+    if (previous) {
+      for (const field of sourceFields) {
+        if (same(previous[field], fields[field])) continue;
+        if (!same(current[field], fields[field]) && !same(current[field], adopted[field] ?? previous[field])) {
+          throw conflict2(
+            "The Ticket and source file changed the same field. Reconcile the two versions.",
+            { ticketId: ticket.id, path: path4, field }
+          );
+        }
+        if (!same(current[field], fields[field])) edits[field] = fields[field];
+        delete adopted[field];
+      }
+    }
+    entry.edits = edits;
+    if (!ticket.specBinding) {
+      updateWorkflow2(next, { action: "bind-spec", ticketId: ticket.id, specId: spec.id, version: spec.version, path: path4 });
+    } else if (!ticket.specBinding.path) {
+      ticket.specBinding.path = path4;
+      changed = true;
+    }
+    if (!previous || !same(previous, fields)) {
+      ticket.skillSource = { path: path4, base: fields, ...Object.keys(adopted).length && { adopted } };
+      changed = true;
+    }
+  }
+  for (const { ticket, edits } of plan) {
+    if (edits.dependsOn && ticket.dependsOn.length) {
+      editCard2(next, { kind: "ticket", cardId: ticket.id, base: { dependsOn: ticket.dependsOn }, changes: { dependsOn: [] } });
+    }
+  }
+  for (const { ticket, edits } of plan) {
+    const keys = Object.keys(edits);
+    if (!keys.length) continue;
+    const base = Object.fromEntries(keys.map((key) => [key, ticket[key]]));
+    changed = editCard2(next, { kind: "ticket", cardId: ticket.id, base, changes: edits }) || changed;
+  }
+  if (changed) Object.assign(workflow, next);
+  return changed;
+}
+
+// mcp/domain/workflow.mjs
 var WorkflowError = class extends Error {
   constructor(statusCode, message, code, details) {
     super(message);
@@ -18285,24 +18460,24 @@ function normalizeFeatureDraft(feature, existing) {
   return draft;
 }
 function workflowSnapshot(workflow) {
-  const { features, issues, tickets, notes = [], assets = [], groups = [], project, draft, revision } = workflow;
-  return { features, issues, tickets, notes, assets, groups, revision, ...project ? { project } : {}, ...draft ? { draft } : {} };
+  const { features, issues, tickets, notes = [], assets = [], groups = [], specs = [], project, draft, revision } = workflow;
+  return { features, issues, tickets, notes, assets, groups, ...specs.length && { specs }, revision, ...project ? { project } : {}, ...draft ? { draft } : {} };
 }
 function workflowCardIds(workflow) {
-  return new Set([workflow.features, workflow.issues, workflow.tickets, workflow.notes ?? [], workflow.assets ?? []].flatMap((cards) => cards.map(({ id }) => id)));
+  return new Set([workflow.features, workflow.issues, workflow.tickets, workflow.notes ?? [], workflow.assets ?? [], workflow.specs ?? []].flatMap((cards) => cards.map(({ id }) => id)));
 }
 function isAssetParent(workflow, id) {
   return id === projectCardId || [workflow.features, workflow.issues, workflow.tickets, workflow.notes ?? []].some((cards) => cards.some((card) => card.id === id));
 }
 function receiptFor(workflow, input, data) {
-  const requestId = requiredText(input.requestId, "requestId");
-  if (requestId.startsWith(draftIdPrefix)) throw badInput("Use a separate requestId for this action.");
+  const requestId2 = requiredText(input.requestId, "requestId");
+  if (requestId2.startsWith(draftIdPrefix)) throw badInput("Use a separate requestId for this action.");
   const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ action: input.action, ...data })).digest("hex");
-  const previous = workflow.receipts.find((item) => item.requestId === requestId);
+  const previous = workflow.receipts.find((item) => item.requestId === requestId2);
   if (previous && previous.fingerprint !== fingerprint) {
     throw conflict("This request was already used with different content.", "workflow_request_reused");
   }
-  return previous ? null : { requestId, fingerprint };
+  return previous ? null : { requestId: requestId2, fingerprint };
 }
 function addAssets(workflow, input) {
   const parentId = input.parentId === void 0 ? projectCardId : requiredText(input.parentId, "Asset parentId");
@@ -18445,15 +18620,15 @@ function setGroups(workflow, input) {
   return true;
 }
 function commitFeature(workflow, input) {
-  const requestId = requiredText(input.requestId, "requestId");
+  const requestId2 = requiredText(input.requestId, "requestId");
   const draft = normalizeFeatureDraft(input.feature, workflow);
   const fingerprint = crypto.createHash("sha256").update(JSON.stringify(draft)).digest("hex");
-  const receipt = workflow.receipts.find((item) => item.requestId === requestId);
+  const receipt = workflow.receipts.find((item) => item.requestId === requestId2);
   if (receipt) {
     if (receipt.fingerprint !== fingerprint) throw conflict("This draft was already committed with different content.", "workflow_request_reused");
     return false;
   }
-  if ((workflow.draft || requestId.startsWith(draftIdPrefix)) && workflow.draft?.requestId !== requestId) {
+  if ((workflow.draft || requestId2.startsWith(draftIdPrefix)) && workflow.draft?.requestId !== requestId2) {
     throw conflict("A different feature draft is waiting for review. Reload it before confirming.", "workflow_draft_changed");
   }
   const feature = { id: newId("feature"), title: draft.title, description: draft.description };
@@ -18472,13 +18647,13 @@ function commitFeature(workflow, input) {
       });
     }
   }
-  workflow.receipts.push({ requestId, fingerprint });
+  workflow.receipts.push({ requestId: requestId2, fingerprint });
   delete workflow.draft;
   return true;
 }
 function addCard(workflow, input) {
-  const requestId = requiredText(input.requestId, "requestId");
-  if (requestId.startsWith(draftIdPrefix)) throw badInput("Use a separate requestId to create a card.");
+  const requestId2 = requiredText(input.requestId, "requestId");
+  if (requestId2.startsWith(draftIdPrefix)) throw badInput("Use a separate requestId to create a card.");
   const { kind } = input;
   if (input.inline !== void 0 && typeof input.inline !== "boolean") throw badInput("inline must be a boolean.");
   const inline = input.inline === true;
@@ -18528,14 +18703,14 @@ function addCard(workflow, input) {
       throw badInput("Unsupported Canvasight card kind.");
   }
   const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ action: "add-card", kind, card, ...inline ? { inline } : {} })).digest("hex");
-  const receipt = workflow.receipts.find((item) => item.requestId === requestId);
+  const receipt = workflow.receipts.find((item) => item.requestId === requestId2);
   if (receipt) {
     if (receipt.fingerprint !== fingerprint) throw conflict("This request was already used with different content.", "workflow_request_reused");
     return false;
   }
   const id = newId(kind);
   collection.push({ id, ...card });
-  workflow.receipts.push({ requestId, fingerprint, ...inline ? { inlineCard: { id, kind } } : {} });
+  workflow.receipts.push({ requestId: requestId2, fingerprint, ...inline ? { inlineCard: { id, kind } } : {} });
   return true;
 }
 function cardCollection(workflow, kind) {
@@ -18567,7 +18742,7 @@ function changeInlineCardPresence(workflow, input) {
     const card = cards[index];
     if (!card) throw new WorkflowError(404, "Canvasight card could not be found.", "workflow_card_not_found");
     const draftTickets = workflow.draft?.feature.issues.flatMap(({ tickets }) => tickets) ?? [];
-    if (kind === "ticket" && card.status !== "todo" || workflow.issues.some(({ featureId: featureId2 }) => featureId2 === cardId) || workflow.tickets.some(({ issueId: issueId2, dependsOn: dependsOn2 }) => issueId2 === cardId || dependsOn2.includes(cardId)) || draftTickets.some(({ dependsOn: dependsOn2 }) => dependsOn2.includes(cardId)) || (workflow.notes ?? []).some(({ parentId: parentId2 }) => parentId2 === cardId) || (workflow.assets ?? []).some(({ parentId: parentId2 }) => parentId2 === cardId) || (workflow.groups ?? []).some(({ memberIds }) => memberIds.includes(cardId))) {
+    if (kind === "ticket" && (card.status !== "todo" || card.specBinding) || (workflow.specs ?? []).some(({ parentId: parentId2 }) => parentId2 === cardId) || workflow.issues.some(({ featureId: featureId2 }) => featureId2 === cardId) || workflow.tickets.some(({ issueId: issueId2, dependsOn: dependsOn2 }) => issueId2 === cardId || dependsOn2.includes(cardId)) || draftTickets.some(({ dependsOn: dependsOn2 }) => dependsOn2.includes(cardId)) || (workflow.notes ?? []).some(({ parentId: parentId2 }) => parentId2 === cardId) || (workflow.assets ?? []).some(({ parentId: parentId2 }) => parentId2 === cardId) || (workflow.groups ?? []).some(({ memberIds }) => memberIds.includes(cardId))) {
       throw conflict("Undo the child cards or remove their references before undoing this card.", "workflow_card_undo_conflict");
     }
     removed.push({ index, card });
@@ -18645,8 +18820,206 @@ function verifyStatus(ticket, requiredStatus) {
     throw conflict("Ticket ".concat(ticket.title, " is ").concat(ticket.status, ". Expected ").concat(requiredStatus, "."), "workflow_ticket_state_conflict");
   }
 }
-function updateWorkflow(workflow, input) {
+function projectFile(value) {
+  const file2 = requiredText(value, "Project-relative file path");
+  if (file2.startsWith("/") || /[\\:\x00-\x1f]/u.test(file2) || file2.split("/").some((part) => !part || part === "." || part === "..")) {
+    throw badInput("Use a relative path to a file inside this project.");
+  }
+  return file2;
+}
+function workflowReferencesFile(workflow, path4) {
+  if ((workflow.specs ?? []).some((spec) => spec.draft?.path === path4 || spec.revisions.some((rev2) => rev2.path === path4))) return true;
+  return workflow.tickets.some((ticket) => ticket.specBinding?.path === path4 || (ticket.skillEvents ?? []).some((event) => event.path === path4));
+}
+function findSpec(workflow, specId) {
+  const spec = (workflow.specs ?? []).find((item) => item.id === specId);
+  if (!spec) throw new WorkflowError(404, "Spec was not found in this project.", "workflow_spec_not_found");
+  return spec;
+}
+function syncSpec(workflow, input) {
+  const id = requiredText(input.specId, "specId");
+  const parentId = requiredText(input.parentId, "Spec parentId");
+  if (![...workflow.features, ...workflow.issues].some((card) => card.id === parentId)) {
+    throw badInput("A Spec belongs to a Feature or an Issue in this project.");
+  }
+  const title = requiredText(input.title, "Spec title");
+  if (typeof input.body !== "string") throw badInput("Spec body must be text.");
+  const path4 = input.path ? projectFile(input.path) : void 0;
+  const content = { title, ...path4 && { path: path4 }, body: input.body };
+  const hash2 = crypto.createHash("sha256").update(JSON.stringify(content)).digest("hex");
+  let spec = (workflow.specs ?? []).find((item) => item.id === id);
+  if (!spec) {
+    if (id === projectCardId || workflowCardIds(workflow).has(id) || (workflow.groups ?? []).some((group) => group.id === id)) {
+      throw badInput("Spec ID must be unique in this project.");
+    }
+    if ((input.baseVersion ?? 0) !== 0) throw conflict("Spec does not have this version.", "workflow_spec_version_changed");
+    spec = { id, parentId, title, ...path4 && { path: path4 }, version: 0, revisions: [] };
+    (workflow.specs ??= []).push(spec);
+  } else {
+    if (spec.parentId !== parentId) throw conflict("Spec ID already belongs to a different parent.", "workflow_spec_parent_changed");
+    if (spec.draft?.hash === hash2 || !spec.draft && spec.revisions.at(-1)?.hash === hash2) return false;
+    if ((input.baseVersion ?? 0) !== spec.version) throw conflict("Read the current approved version before drafting.", "workflow_spec_version_changed");
+    if ((input.baseDraftHash ?? null) !== (spec.draft?.hash ?? null)) throw conflict("The Spec draft changed. Reload before saving.", "workflow_spec_draft_changed");
+  }
+  spec.draft = { ...content, hash: hash2 };
+  return true;
+}
+function decisionStamp(context) {
+  if (!context?.account || !context.sessionId || !context.at) {
+    throw new WorkflowError(403, "This decision requires a bound local Canvasight session.", "workflow_decision_identity_required");
+  }
+  return { account: context.account, sessionId: context.sessionId, at: context.at };
+}
+function approveSpec(workflow, input, context) {
+  const spec = findSpec(workflow, input.specId);
+  const hash2 = requiredText(input.draftHash, "draftHash");
+  if (!Number.isSafeInteger(input.baseVersion) || input.baseVersion < 0) throw badInput("Provide the Spec version that was reviewed.");
+  if (!spec.draft && spec.version === input.baseVersion + 1 && spec.revisions.at(-1)?.hash === hash2) return false;
+  if (spec.version !== input.baseVersion) throw conflict("The Spec version changed after this approval was requested.", "workflow_spec_version_changed");
+  if (!spec.draft || spec.draft.hash !== hash2) throw conflict("The Spec draft changed. Review the current draft before approval.", "workflow_spec_draft_changed");
+  if (!spec.draft.body.trim()) throw badInput("Write the specification before approval.");
+  const approval = decisionStamp(context);
+  spec.version++;
+  spec.revisions.push({ version: spec.version, ...spec.draft, approval });
+  spec.title = spec.draft.title;
+  if (spec.draft.path) spec.path = spec.draft.path;
+  else delete spec.path;
+  delete spec.draft;
+  if (spec.version === 1) {
+    for (const ticket of workflow.tickets) {
+      if (ticket.specBinding?.specId === spec.id && ticket.specBinding.version === 0) ticket.specBinding.version = 1;
+    }
+  }
+  return true;
+}
+function bindSpec(workflow, input) {
+  const spec = findSpec(workflow, input.specId);
+  const ticket = workflowTicket(workflow, input.ticketId);
+  const path4 = input.path ? projectFile(input.path) : void 0;
+  const current = ticket.specBinding;
+  if (current?.specId === spec.id && current.version === input.version && (!path4 || path4 === current.path)) return false;
+  if (spec.version !== input.version) throw conflict("Bind to the current approved version.", "workflow_spec_version_changed");
+  if (current && (current.specId !== spec.id || current.version !== spec.version)) {
+    throw conflict("This Ticket already has a Spec. Review its version difference before changing its binding.", "workflow_spec_stale");
+  }
+  if (!current) verifyStatus(ticket, "todo");
+  ticket.specBinding = { specId: spec.id, version: spec.version, ...path4 && { path: path4 } };
+  return true;
+}
+function ackSpec(workflow, input, context) {
+  const spec = findSpec(workflow, input.specId);
+  const ticket = workflowTicket(workflow, input.ticketId);
+  const pin = ticket.specBinding;
+  if (!pin || pin.specId !== spec.id || !spec.version || spec.version !== input.version) {
+    throw conflict("Refresh the Spec difference and confirm its current approved version.", "workflow_spec_version_changed");
+  }
+  if (pin.version === spec.version) return false;
+  if (input.baseVersion !== pin.version || ticket.status === "accepted") {
+    throw conflict("This Ticket binding has changed or has already been accepted.", "workflow_spec_version_changed");
+  }
+  const decision = { action: "ack", specId: spec.id, fromVersion: pin.version, toVersion: spec.version, ...decisionStamp(context) };
+  (ticket.decisions ??= []).push(decision);
+  pin.version = spec.version;
+  if (ticket.status === "in_review") ticket.status = "in_progress";
+  delete ticket.evidence;
+  return true;
+}
+function requireCurrentSpec(workflow, ticket, requestedVersion) {
+  const pin = ticket.specBinding;
+  if (!pin) {
+    if (requestedVersion !== void 0 && requestedVersion !== null && requestedVersion !== 0) throw conflict("Ticket has no bound Spec.", "workflow_spec_version_changed");
+    return null;
+  }
+  const spec = findSpec(workflow, pin.specId);
+  if (!spec.version) throw conflict("The Spec is awaiting initial approval.", "workflow_spec_pending", { specId: spec.id });
+  if (pin.version !== spec.version) {
+    throw conflict(
+      "The approved Spec changed. Review its difference and acknowledge the new version.",
+      "workflow_spec_stale",
+      { specId: spec.id, boundVersion: pin.version, approvedVersion: spec.version }
+    );
+  }
+  if (requestedVersion !== pin.version) {
+    throw conflict("The action refers to a different Spec version. Refresh before continuing.", "workflow_spec_version_changed");
+  }
+  return spec.revisions.at(-1);
+}
+function skillEvent(workflow, input) {
+  const ticket = workflowTicket(workflow, input.ticketId);
+  const runId = requiredText(input.runId, "runId");
+  const skill = requiredText(input.skill, "skill");
+  const checking = input.action === "skill-check";
+  const starting = input.action === "skill-start";
+  const summary = starting ? optionalText(input.summary, "Run summary") : requiredText(input.summary, "Stage summary");
+  const path4 = !starting || input.path ? projectFile(input.path) : void 0;
+  if (checking && !["passed", "failed"].includes(input.result)) throw badInput("Check result must be passed or failed.");
+  if (input.digest !== void 0 && (typeof input.digest !== "string" || !/^[\da-f]{64}$/.test(input.digest))) throw badInput("Invalid artifact SHA-256.");
+  const event = {
+    runId,
+    skill,
+    ...path4 && { path: path4 },
+    ...summary && { summary },
+    ...input.digest && { digest: input.digest },
+    ...input.specVersion !== void 0 && { specVersion: input.specVersion },
+    ...checking && { result: input.result }
+  };
+  const requestId2 = JSON.stringify([input.action, ticket.id, runId]);
+  const receipt = receiptFor(workflow, { action: input.action, requestId: requestId2 }, event);
+  if (starting) requireCurrentSpec(workflow, ticket, input.specVersion);
+  if (!receipt) return false;
+  if (checking) {
+    requireCurrentSpec(workflow, ticket, input.specVersion);
+    if (!["in_progress", "in_review"].includes(ticket.status)) verifyStatus(ticket, "in_progress");
+    const latestOutput = ticket.skillEvents?.findLast((entry) => entry.kind === "output");
+    if ((input.baseReviewVersion ?? 0) !== (ticket.reviewVersion ?? 0) || (input.baseCheckId ?? null) !== (ticket.skillCheck?.runId ?? null) || (input.baseStatus ?? "in_progress") !== ticket.status || (input.baseOutputId ?? null) !== (latestOutput?.runId ?? null)) {
+      throw conflict("This check was based on earlier work or an earlier review. Run a fresh check.", "workflow_check_basis_changed");
+    }
+    ticket.skillCheck = event;
+    if (input.result === "passed") {
+      submitEvidence(ticket, [skill, summary, path4].join("\n"));
+      event.reviewVersion = ticket.reviewVersion;
+    } else {
+      ticket.status = "in_progress";
+      delete ticket.evidence;
+    }
+  } else if (starting) {
+    const attaching = ticket.status === "in_progress" && ticket.skillSource && !ticket.skillRun;
+    const resuming = ticket.status === "in_progress" && ticket.skillRun && ticket.skillRun.specVersion !== input.specVersion;
+    if (!attaching && !resuming) prepareWorkflowTicket(workflow, ticket.id, "en", input.specVersion);
+    ticket.skillRun = event;
+    ticket.status = "in_progress";
+  } else {
+    requireCurrentSpec(workflow, ticket, input.specVersion);
+    verifyStatus(ticket, "in_progress");
+  }
+  (ticket.skillEvents ??= []).push({ action: input.action, kind: starting ? "start" : checking ? "check" : "output", ...event });
+  workflow.receipts.push(receipt);
+  return true;
+}
+function submitEvidence(ticket, evidence) {
+  ticket.evidence = requiredText(evidence, "evidence");
+  ticket.reviewVersion = (ticket.reviewVersion ?? 0) + 1;
+  ticket.status = "in_review";
+}
+function requiresSkillCheck(ticket) {
+  return Boolean(ticket.skillSource || ticket.skillRun || ticket.skillCheck || ticket.skillEvents?.length);
+}
+function updateWorkflow(workflow, input, decisionContext) {
   switch (input?.action) {
+    case "sync-skill-tickets":
+      return syncSkillTickets(workflow, input, { addCard, editCard, updateWorkflow, WorkflowError });
+    case "sync-spec":
+      return syncSpec(workflow, input);
+    case "approve-spec":
+      return approveSpec(workflow, input, decisionContext);
+    case "bind-spec":
+      return bindSpec(workflow, input);
+    case "ack-spec":
+      return ackSpec(workflow, input, decisionContext);
+    case "skill-start":
+    case "skill-output":
+    case "skill-check":
+      return skillEvent(workflow, input);
     case "stage": {
       const feature = normalizeFeatureDraft(input.feature, workflow);
       if (workflow.draft) {
@@ -18657,9 +19030,9 @@ function updateWorkflow(workflow, input) {
       return true;
     }
     case "discard": {
-      const requestId = requiredText(input.requestId, "requestId");
+      const requestId2 = requiredText(input.requestId, "requestId");
       if (!workflow.draft) return false;
-      if (workflow.draft.requestId !== requestId) throw conflict("The feature draft changed. Reload before discarding it.", "workflow_draft_changed");
+      if (workflow.draft.requestId !== requestId2) throw conflict("The feature draft changed. Reload before discarding it.", "workflow_draft_changed");
       delete workflow.draft;
       return true;
     }
@@ -18690,19 +19063,35 @@ function updateWorkflow(workflow, input) {
     case "submit": {
       const ticket = workflowTicket(workflow, requiredText(input.ticketId, "ticketId"));
       verifyStatus(ticket, "in_progress");
-      ticket.evidence = requiredText(input.evidence, "evidence");
-      ticket.reviewVersion = (ticket.reviewVersion ?? 0) + 1;
-      ticket.status = "in_review";
+      requireCurrentSpec(workflow, ticket, input.specVersion);
+      if (requiresSkillCheck(ticket)) throw conflict("A passing Skill check is required to submit this Ticket.", "workflow_skill_check_failed");
+      submitEvidence(ticket, input.evidence);
       return true;
     }
     case "accept":
     case "return": {
       const ticket = workflowTicket(workflow, requiredText(input.ticketId, "ticketId"));
+      const target = input.action === "accept" ? "accepted" : "in_progress";
+      const previous = ticket.decisions?.at(-1);
+      if (ticket.status === target && previous?.action === input.action && previous.reviewVersion === input.reviewVersion && previous.specVersion === input.specVersion) return false;
       verifyStatus(ticket, "in_review");
+      if (input.action === "accept") requireCurrentSpec(workflow, ticket, input.specVersion);
       if (!Number.isSafeInteger(input.reviewVersion) || input.reviewVersion !== ticket.reviewVersion) {
         throw conflict("The Ticket review changed. Reload its current evidence before deciding.", "workflow_review_changed");
       }
-      ticket.status = input.action === "accept" ? "accepted" : "in_progress";
+      if (input.action === "accept" && requiresSkillCheck(ticket) && (ticket.skillCheck?.result !== "passed" || ticket.skillCheck.reviewVersion !== ticket.reviewVersion || (ticket.skillCheck.specVersion ?? 0) !== (ticket.specBinding?.version ?? 0))) {
+        throw conflict("A passing Skill check for this review and Spec is required.", "workflow_skill_check_failed");
+      }
+      const pin = ticket.specBinding;
+      const decision = {
+        action: input.action,
+        ...decisionStamp(decisionContext),
+        reviewVersion: ticket.reviewVersion,
+        evidence: ticket.evidence,
+        ...pin && { specId: pin.specId, specVersion: pin.version }
+      };
+      (ticket.decisions ??= []).push(decision);
+      ticket.status = target;
       return true;
     }
     default:
@@ -18716,7 +19105,7 @@ function workflowRunTicketId(input) {
   }
   return null;
 }
-function prepareWorkflowTicket(workflow, id, language) {
+function prepareWorkflowTicket(workflow, id, language, specVersion) {
   const ticket = workflowTicket(workflow, id);
   verifyStatus(ticket, "todo");
   const byId = new Map(workflow.tickets.map((item) => [item.id, item]));
@@ -18727,6 +19116,7 @@ function prepareWorkflowTicket(workflow, id, language) {
   if (!ticket.acceptance?.trim()) {
     throw conflict("Add acceptance criteria before starting this Ticket.", "workflow_acceptance_required");
   }
+  const spec = requireCurrentSpec(workflow, ticket, specVersion);
   const issue2 = workflow.issues.find((item) => item.id === ticket.issueId);
   const feature = issue2 && workflow.features.find((item) => item.id === issue2.featureId);
   if (!feature) throw new WorkflowError(500, "Canvasight Ticket has no valid feature lineage.", "invalid_workflow_store");
@@ -18737,7 +19127,8 @@ function prepareWorkflowTicket(workflow, id, language) {
     headings.scope,
     ticket.description,
     "## ".concat(headings.accept),
-    ticket.acceptance
+    ticket.acceptance,
+    ...spec ? ["## Spec · ".concat(ticket.specBinding.specId, " @").concat(spec.version, " · ").concat(spec.title), ...spec.path ? [spec.path] : [], spec.body] : []
   ].join("\n\n");
   return { ticket, markdown };
 }
@@ -19144,6 +19535,20 @@ function createGeneratedImageWriter(dependencies) {
 // mcp/infrastructure/workflow-assets.mjs
 import fsp2 from "node:fs/promises";
 import path2 from "node:path";
+async function resolveWorkflowArtifact(projectPath, relativeFile, workflow) {
+  const missing = () => new WorkflowError(404, "Artifact is unavailable in this project.", "workflow_artifact_missing");
+  if (typeof relativeFile !== "string" || !workflowReferencesFile(workflow, relativeFile)) throw missing();
+  const root = await fsp2.realpath(projectPath);
+  try {
+    const real = await fsp2.realpath(path2.resolve(root, relativeFile));
+    const relative = path2.relative(root, real);
+    if (!relative || relative === ".." || relative.startsWith(".." + path2.sep) || path2.isAbsolute(relative) || !(await fsp2.stat(real)).isFile()) throw missing();
+    return real;
+  } catch (error51) {
+    if (error51.code === "ENOENT" || error51.code === "ENOTDIR") throw missing();
+    throw error51;
+  }
+}
 function createWorkflowAssetNormalizer({ HttpError: HttpError2, isPathInside: isPathInside2, normalizeManagedGraphAsset: normalizeManagedGraphAsset2, scatterAssetsDir: scatterAssetsDir2, toRelativeProjectPath: toRelativeProjectPath2 }) {
   async function normalizeWorkflowAssetAttachment(value, projectPath) {
     const fieldPath = "attachment";
@@ -20823,7 +21228,7 @@ function workflowPath(projectPath) {
 async function readWorkflow(filePath) {
   try {
     const workflow = JSON.parse(await fsp3.readFile(filePath, "utf8"));
-    if (workflow?.version !== 1 || !Array.isArray(workflow.features) || !Array.isArray(workflow.issues) || !Array.isArray(workflow.tickets) || !Array.isArray(workflow.receipts) || ["assets", "groups"].some((field) => workflow[field] !== void 0 && !Array.isArray(workflow[field]))) {
+    if (workflow?.version !== 1 || !Array.isArray(workflow.features) || !Array.isArray(workflow.issues) || !Array.isArray(workflow.tickets) || !Array.isArray(workflow.receipts) || ["assets", "groups", "specs"].some((field) => workflow[field] !== void 0 && !Array.isArray(workflow[field]))) {
       throw new WorkflowError(500, "Canvasight workflow data is unreadable.", "invalid_workflow_store");
     }
     return workflow;
@@ -20837,7 +21242,7 @@ function publicWorkflowSnapshot(workflow) {
   return { ...snapshot, assets: snapshot.assets.map((asset) => ({ ...asset, attachment: normalizeAttachment(asset.attachment) })) };
 }
 var normalizeWorkflowAssetChange = createWorkflowAssetNormalizer({ HttpError, isPathInside, normalizeManagedGraphAsset, scatterAssetsDir, toRelativeProjectPath });
-async function mutateProjectWorkflow(projectPath, change, assertBoundProject) {
+async function mutateProjectWorkflow(projectPath, change, assertBoundProject, sessionId2) {
   return withProjectWriteLock(projectPath, async () => {
     const workflow = await readWorkflow(workflowPath(projectPath));
     assertBoundProject?.();
@@ -20851,7 +21256,8 @@ async function mutateProjectWorkflow(projectPath, change, assertBoundProject) {
     }
     const safeChange = await normalizeWorkflowAssetChange(projectPath, change);
     assertBoundProject?.();
-    if (updateWorkflow(workflow, safeChange)) {
+    const decision = sessionId2 && ["approve-spec", "ack-spec", "accept", "return"].includes(safeChange.action) ? { account: os2.userInfo().username, sessionId: sessionId2, at: nowIso() } : void 0;
+    if (updateWorkflow(workflow, safeChange, decision)) {
       workflow.revision += 1;
       await writeJsonAtomic(workflowPath(projectPath), workflow);
     }
@@ -24064,7 +24470,7 @@ async function startWorkflowRun(session, input, ticketId, widget) {
   return withProjectWriteLock(projectPath, async () => {
     const workflow = await readWorkflow(workflowPath(projectPath));
     assertBoundRun();
-    const { ticket, markdown } = prepareWorkflowTicket(workflow, ticketId, session.language);
+    const { ticket, markdown } = prepareWorkflowTicket(workflow, ticketId, session.language, input.specVersion);
     const payload = {
       effort: input.effort,
       markdown,
@@ -25289,16 +25695,23 @@ async function handleSessionApi(req, res, url2) {
     sendJson(res, 200, result);
     return true;
   }
-  if (action === "workflow") {
+  if (action === "workflow" || action === "workflow-artifact") {
     const projectPath = session.projectPath;
-    if (req.method === "GET") {
+    if (action === "workflow" && req.method === "GET") {
       sendJson(res, 200, publicWorkflowSnapshot(await readWorkflow(workflowPath(projectPath))));
       return true;
     }
     assertMethod(req, "POST");
     const body = await readJsonBody(req);
     assertWorkflowProject(session, body?.projectPath);
-    const snapshot = await mutateProjectWorkflow(projectPath, body, () => assertWorkflowProject(session, projectPath));
+    if (action === "workflow-artifact") {
+      const file2 = await resolveWorkflowArtifact(projectPath, body?.path, await readWorkflow(workflowPath(projectPath)));
+      assertWorkflowProject(session, projectPath);
+      revealPath(file2);
+      sendJson(res, 200, { path: body.path });
+      return true;
+    }
+    const snapshot = await mutateProjectWorkflow(projectPath, body, () => assertWorkflowProject(session, projectPath), session.id);
     sendJson(res, 200, snapshot);
     return true;
   }

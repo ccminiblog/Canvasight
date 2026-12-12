@@ -33,7 +33,7 @@ import {
   workflowSnapshot
 } from "./domain/workflow.mjs";
 import { createGeneratedImageWriter } from "./infrastructure/generated-images.mjs";
-import { createWorkflowAssetNormalizer } from "./infrastructure/workflow-assets.mjs";
+import { createWorkflowAssetNormalizer, resolveWorkflowArtifact } from "./infrastructure/workflow-assets.mjs";
 
 const SERVER_NAME = "canvasight";
 const SERVER_VERSION = "0.5.14";
@@ -1936,7 +1936,7 @@ async function readWorkflow(filePath) {
   try {
     const workflow = JSON.parse(await fsp.readFile(filePath, "utf8"));
     if (workflow?.version !== 1 || !Array.isArray(workflow.features) || !Array.isArray(workflow.issues) || !Array.isArray(workflow.tickets) || !Array.isArray(workflow.receipts) ||
-        ["assets", "groups"].some(field => workflow[field] !== undefined && !Array.isArray(workflow[field]))) {
+        ["assets", "groups", "specs"].some(field => workflow[field] !== undefined && !Array.isArray(workflow[field]))) {
       throw new WorkflowError(500, "Canvasight workflow data is unreadable.", "invalid_workflow_store");
     }
     return workflow;
@@ -1953,7 +1953,7 @@ function publicWorkflowSnapshot(workflow) {
 
 const normalizeWorkflowAssetChange = createWorkflowAssetNormalizer({ HttpError, isPathInside, normalizeManagedGraphAsset, scatterAssetsDir, toRelativeProjectPath });
 
-async function mutateProjectWorkflow(projectPath, change, assertBoundProject) {
+async function mutateProjectWorkflow(projectPath, change, assertBoundProject, sessionId) {
   return withProjectWriteLock(projectPath, async () => {
     const workflow = await readWorkflow(workflowPath(projectPath));
     assertBoundProject?.();
@@ -1967,7 +1967,9 @@ async function mutateProjectWorkflow(projectPath, change, assertBoundProject) {
     }
     const safeChange = await normalizeWorkflowAssetChange(projectPath, change);
     assertBoundProject?.();
-    if (updateWorkflow(workflow, safeChange)) {
+    const decision = sessionId && ["approve-spec", "ack-spec", "accept", "return"].includes(safeChange.action)
+      ? { account: os.userInfo().username, sessionId, at: nowIso() } : undefined;
+    if (updateWorkflow(workflow, safeChange, decision)) {
       workflow.revision += 1;
       await writeJsonAtomic(workflowPath(projectPath), workflow);
     }
@@ -5536,7 +5538,7 @@ async function startWorkflowRun(session, input, ticketId, widget) {
   return withProjectWriteLock(projectPath, async () => {
     const workflow = await readWorkflow(workflowPath(projectPath));
     assertBoundRun();
-    const { ticket, markdown } = prepareWorkflowTicket(workflow, ticketId, session.language);
+    const { ticket, markdown } = prepareWorkflowTicket(workflow, ticketId, session.language, input.specVersion);
     const payload = {
       effort: input.effort,
       markdown,
@@ -7019,16 +7021,23 @@ async function handleSessionApi(req, res, url) {
     return true;
   }
 
-  if (action === "workflow") {
+  if (action === "workflow" || action === "workflow-artifact") {
     const projectPath = session.projectPath;
-    if (req.method === "GET") {
+    if (action === "workflow" && req.method === "GET") {
       sendJson(res, 200, publicWorkflowSnapshot(await readWorkflow(workflowPath(projectPath))));
       return true;
     }
     assertMethod(req, "POST");
     const body = await readJsonBody(req);
     assertWorkflowProject(session, body?.projectPath);
-    const snapshot = await mutateProjectWorkflow(projectPath, body, () => assertWorkflowProject(session, projectPath));
+    if (action === "workflow-artifact") {
+      const file = await resolveWorkflowArtifact(projectPath, body?.path, await readWorkflow(workflowPath(projectPath)));
+      assertWorkflowProject(session, projectPath);
+      revealPath(file);
+      sendJson(res, 200, { path: body.path });
+      return true;
+    }
+    const snapshot = await mutateProjectWorkflow(projectPath, body, () => assertWorkflowProject(session, projectPath), session.id);
     sendJson(res, 200, snapshot);
     return true;
   }

@@ -30,7 +30,7 @@ import {
   LegacyTaskMarker,
   LegacyTaskMarkerListItem,
   rawMarkdownExtensions,
-  SafeLink
+  SafeLink, SpecLink
 } from "../lib/richTextExtensions";
 import { placeSkillPicker, type SkillPickerPosition } from "../lib/skillPickerPlacement";
 import { shortcuts } from "../lib/shortcuts";
@@ -45,7 +45,7 @@ import { TooltipAnchor } from "./ui/tooltip";
 import { UploadChip } from "./ui/upload-chip";
 
 type TaskNodeProps = NodeProps<Node<ScatterTaskNodeData, "task">> & {
-  workflow?: { kind: string; status?: string; hasParent: boolean; hasChild: boolean; canAdd: boolean; details: ReactNode; controls?: ReactNode; onTitleFocused?: () => void };
+  workflow?: { kind: string; status?: string; hasParent: boolean; hasChild: boolean; canAdd: boolean; details: ReactNode; controls?: ReactNode; onTitleFocused?: () => void; onOpenSpecReference?: (href: string) => void };
 };
 type EditableField = "title" | "body";
 type EditorSkillQuery = SkillQueryRange & { from: number; to: number };
@@ -271,7 +271,7 @@ function TaskNodeComponent({ id, data, selected, workflow }: TaskNodeProps): Rea
         Heading.configure({ levels: [1, 2, 3] }),
         Italic,
         LegacyTaskMarker,
-        SafeLink.configure({
+        (workflow?.kind === "spec" ? SpecLink : SafeLink).configure({
           autolink: true,
           linkOnPaste: true,
           openOnClick: false,
@@ -753,6 +753,13 @@ function TaskNodeComponent({ id, data, selected, workflow }: TaskNodeProps): Rea
           ref={bodyRef}
           className={`task-body-editor task-body ${hasBody ? "has-content" : ""} ${editingField === "body" ? "nodrag nowheel is-editing" : "is-readonly"}`}
           onPointerDown={handleEditablePointerDown}
+          onClickCapture={workflow?.onOpenSpecReference && editingField !== "body" ? (event) => {
+            const ref = event.target instanceof Element && event.target.closest<HTMLButtonElement>("button[data-spec-reference]");
+            if (!ref || !ref.dataset.specReference) return;
+            event.stopPropagation();
+            event.preventDefault();
+            workflow.onOpenSpecReference?.(ref.dataset.specReference);
+          } : undefined}
           onClick={() => {
             if (editingField !== "body") startEditing("body");
           }}
