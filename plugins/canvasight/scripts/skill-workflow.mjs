@@ -155,6 +155,33 @@ function stableCode(filename) {
   if (!code) throw new Error("Expected NN-slug.md in the issues directory: " + filename);
   return code;
 }
+
+async function resolveTicket(snapshot, file) {
+  const registeredPath = ticket => ticket.specBinding ? ticket.specBinding.path : ticket.skillRun?.path;
+  const fromPath = snapshot.tickets.find(ticket => registeredPath(ticket) === file);
+  const markdown = await fs.readFile(file, "utf8");
+  const ticketField = field(markdown, "Canvasight Ticket");
+  const issueField = field(markdown, "Parent Issue");
+  const id = ticketField?.match(/workflow-ticket-[\w-]+/g);
+  const parent = issueField?.match(/workflow-issue-[\w-]+/g);
+  const ticket = fromPath ?? snapshot.tickets.find(item => item.id === id?.[0]);
+  if (!ticket || (ticketField && (id?.length !== 1 || ticket.id !== id[0])) ||
+      (issueField && (parent?.length !== 1 || ticket.issueId !== parent[0]))) {
+    throw new Error("Ticket file does not identify the current project Ticket and parent Issue: " + file);
+  }
+  if (fromPath && ticket.specBinding) return ticket;
+  if (ticket.specBinding || (registeredPath(ticket) && registeredPath(ticket) !== file)) {
+    throw new Error("This Ticket already has a different source path.");
+  }
+  // Imported files have a persisted Spec binding. An existing standalone card instead uses
+  // its explicit IDs, then the daemon's recorded start path on subsequent invocations.
+  stableCode(file);
+  if (path.basename(path.dirname(file)) !== "issues" || !id || !parent) {
+    throw new Error("An unbound Ticket requires a numbered issues file and explicit Ticket and parent Issue IDs.");
+  }
+  return ticket;
+}
+
 async function parseIssues(specPath) {
   const folder = path.join(path.dirname(specPath), "issues");
   const files = (await fs.readdir(folder)).filter(file => /^\d+-.+\.md$/.test(file)).sort();
@@ -196,7 +223,7 @@ function checkBasis(ticket) {
 
 function validateReport(report, ticket, version) {
   if (!report || !Number.isInteger(report.exitCode) || !report.runId || !report.skill ||
-      report.ticketId !== ticket.id || report.specId !== ticket.specBinding.specId || report.specVersion !== version) {
+      report.ticketId !== ticket.id || report.specId !== ticket.specBinding?.specId || report.specVersion !== version) {
     throw new Error("The check report belongs to a different Ticket, Spec version or run.");
   }
   return report;
@@ -231,7 +258,7 @@ async function runCheck(command, opts, ticket, version, skill, file) {
     if (!["in_progress", "in_review"].includes(ticket.status)) throw new Error("Start this Ticket before running its checks.");
     const result = spawnSync(command[0], command.slice(1), { encoding: "utf8", cwd: root, maxBuffer: 8 * 1024 * 1024 });
     report = {
-      runId, ticketId: ticket.id, specId: ticket.specBinding.specId, specVersion: version, skill, command,
+      runId, ticketId: ticket.id, specId: ticket.specBinding?.specId, specVersion: version, skill, command,
       basis: checkBasis(ticket), at: new Date().toISOString(), exitCode: result.status ?? 1,
       stdout: result.stdout || "", stderr: result.stderr || result.error?.message || ""
     };
@@ -305,33 +332,39 @@ async function run() {
   const file = await projectFile(input);
   if (step === "spec" || step === "tickets") return syncSource(step, file, opts, workflow, snapshot);
 
-  const ticket = snapshot.tickets.find(item => item.specBinding?.path === file);
-  if (!ticket) throw new Error("No Ticket is bound to " + file);
+  const ticket = await resolveTicket(snapshot, file);
   if (step === "status") {
     console.log(JSON.stringify(ticket, null, 2));
     return;
   }
-  const { specId, version: boundVersion } = ticket.specBinding;
-  const spec = snapshot.specs?.find(item => item.id === specId);
+  const binding = ticket.specBinding;
+  const specId = binding?.specId;
+  const spec = binding && snapshot.specs?.find(item => item.id === specId);
   const skill = opts.skill || (step === "start" || step === "output" ? "poteto-mode" : "principle-prove-it-works");
   const workFile = path.join(runtime, ticket.id + ".json");
   const work = await optionalFile(workFile);
-  const version = opts.version !== undefined ? Number(opts.version) : step === "start" ? boundVersion : work?.version;
-  if (!Number.isSafeInteger(version)) throw new Error("Use start first or supply the exact --version from the handoff.");
-  if (!spec || !spec.version) throw new Error("workflow_spec_pending: The Spec awaits initial approval.");
-  if (version !== boundVersion || boundVersion !== spec.version) {
-    throw new Error("workflow_spec_stale: Review and acknowledge the latest approved Spec before continuing.");
+  const version = opts.version !== undefined ? Number(opts.version) : step === "start" ? binding?.version : work?.version;
+  if (binding) {
+    if (!Number.isSafeInteger(version)) throw new Error("Use start first or supply the exact --version from the handoff.");
+    if (!spec?.version) throw new Error("workflow_spec_pending: The Spec awaits initial approval.");
+    if (version !== binding.version || binding.version !== spec.version) {
+      throw new Error("workflow_spec_stale: Review and acknowledge the latest approved Spec before continuing.");
+    }
+  } else if (version !== undefined) {
+    throw new Error("This Ticket has no bound Spec. Omit --version for the original Ticket.");
+  } else if (step !== "start" && ticket.skillRun?.path !== file) {
+    throw new Error("Start the original Ticket from this file before recording Skill artifacts.");
   }
   let result;
   if (step === "start") {
-    const runId = opts["run-id"] || "start-" + ticket.id + "-v" + version;
+    const runId = opts["run-id"] || "start-" + ticket.id + (binding ? "-v" + version : "");
     result = await workflow({
       action: "skill-start", ticketId: ticket.id, specVersion: version, skill, path: file, runId,
-      summary: "按当前规格领取该 Ticket，进入实现。"
+      summary: binding ? "按当前规格领取该 Ticket，进入实现。" : "按原 Ticket 的验收条件领取，进入实现。"
     });
     const claimed = result.tickets.find(item => item.id === ticket.id);
     if (claimed?.status !== "in_progress" || claimed.specBinding?.version !== version ||
-        result.specs.find(item => item.id === specId)?.version !== version) {
+        (binding && result.specs?.find(item => item.id === specId)?.version !== version)) {
       throw new Error("This Ticket and Spec are no longer active for this execution.");
     }
     await saveJson(workFile, { version, runId });
@@ -362,12 +395,12 @@ async function run() {
     if (!passed) process.exitCode = 1;
   }
   const saved = result.tickets.find(item => item.id === ticket.id);
-  const approved = step === "start" ? result.specs.find(item => item.id === specId)?.revisions.find(item => item.version === version) : undefined;
+  const approved = step === "start" && binding ? result.specs?.find(item => item.id === specId)?.revisions.find(item => item.version === version) : undefined;
   console.log(JSON.stringify({
     id: saved.id, status: saved.status, binding: saved.specBinding, check: saved.skillCheck, latest: saved.skillEvents?.at(-1),
-    ...(approved && { handoff: {
+    ...(step === "start" && { handoff: {
       ticket: { title: saved.title, description: saved.description, acceptance: saved.acceptance, dependsOn: saved.dependsOn },
-      approvedSpec: { title: approved.title, version: approved.version, hash: approved.hash, body: approved.body, path: approved.path }
+      ...(approved && { approvedSpec: { title: approved.title, version: approved.version, hash: approved.hash, body: approved.body, path: approved.path } })
     } })
   }, null, 2));
 }
