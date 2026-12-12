@@ -18214,6 +18214,10 @@ function requiredText(value, name) {
   if (typeof value !== "string" || !value.trim()) throw badInput("".concat(name, " must be a nonempty string."));
   return value.trim();
 }
+function optionalText(value = "", name) {
+  if (typeof value !== "string") throw badInput("".concat(name, " must be text."));
+  return value.trim();
+}
 function nonemptyList(value, name) {
   if (!Array.isArray(value) || !value.length) throw badInput("".concat(name, " must contain at least one item."));
   return value;
@@ -18320,7 +18324,10 @@ function addCard(workflow, input) {
   const requestId = requiredText(input.requestId, "requestId");
   if (requestId.startsWith(draftIdPrefix)) throw badInput("Use a separate requestId to create a card.");
   const { kind } = input;
-  const card = cardDescription(input, kind);
+  if (input.inline !== void 0 && typeof input.inline !== "boolean") throw badInput("inline must be a boolean.");
+  const inline = input.inline === true;
+  const clearableText = inline ? optionalText : requiredText;
+  const card = { title: requiredText(input.title, "".concat(kind, ".title")), description: clearableText(input.description, "".concat(kind, ".description")) };
   let collection;
   if (kind !== "ticket" && (input.acceptance !== void 0 || input.dependsOn !== void 0)) {
     throw badInput("Acceptance and prerequisites apply to Ticket cards.");
@@ -18332,19 +18339,19 @@ function addCard(workflow, input) {
       break;
     case "issue": {
       const featureId = requiredText(input.parentId, "Feature parentId");
-      if (!workflow.features.some(({ id }) => id === featureId)) throw badInput("The Feature is not in this project.");
+      if (!workflow.features.some(({ id: id2 }) => id2 === featureId)) throw badInput("The Feature is not in this project.");
       card.featureId = featureId;
       collection = workflow.issues;
       break;
     }
     case "ticket": {
       const issueId = requiredText(input.parentId, "Issue parentId");
-      if (!workflow.issues.some(({ id }) => id === issueId)) throw badInput("The Issue is not in this project.");
+      if (!workflow.issues.some(({ id: id2 }) => id2 === issueId)) throw badInput("The Issue is not in this project.");
       card.issueId = issueId;
-      card.acceptance = requiredText(input.acceptance, "Ticket acceptance");
+      card.acceptance = clearableText(input.acceptance, "Ticket acceptance");
       card.dependsOn = normalizedDependencies(input.dependsOn, "Ticket");
-      const ticketIds = new Set(workflow.tickets.map(({ id }) => id));
-      const missing = card.dependsOn.find((id) => !ticketIds.has(id));
+      const ticketIds = new Set(workflow.tickets.map(({ id: id2 }) => id2));
+      const missing = card.dependsOn.find((id2) => !ticketIds.has(id2));
       if (missing !== void 0) throw badInput("Unknown prerequisite ".concat(missing, "."));
       card.status = "todo";
       collection = workflow.tickets;
@@ -18353,7 +18360,7 @@ function addCard(workflow, input) {
     case "note": {
       const parentId = requiredText(input.parentId, "Note parentId");
       if (parentId !== projectCardId && ![workflow.features, workflow.issues, workflow.tickets].some(
-        (cards) => cards.some(({ id }) => id === parentId)
+        (cards) => cards.some(({ id: id2 }) => id2 === parentId)
       )) {
         throw badInput("The Note parent is not in this project's workflow tree.");
       }
@@ -18364,44 +18371,113 @@ function addCard(workflow, input) {
     default:
       throw badInput("Unsupported Canvasight card kind.");
   }
-  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ action: "add-card", kind, card })).digest("hex");
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ action: "add-card", kind, card, ...inline ? { inline } : {} })).digest("hex");
   const receipt = workflow.receipts.find((item) => item.requestId === requestId);
   if (receipt) {
     if (receipt.fingerprint !== fingerprint) throw conflict("This request was already used with different content.", "workflow_request_reused");
     return false;
   }
-  collection.push({ id: newId(kind), ...card });
-  workflow.receipts.push({ requestId, fingerprint });
+  const id = newId(kind);
+  collection.push({ id, ...card });
+  workflow.receipts.push({ requestId, fingerprint, ...inline ? { inlineCard: { id, kind } } : {} });
+  return true;
+}
+function cardCollection(workflow, kind) {
+  switch (kind) {
+    case "feature":
+      return workflow.features;
+    case "issue":
+      return workflow.issues;
+    case "ticket":
+      return workflow.tickets;
+    case "note":
+      return workflow.notes ??= [];
+    default:
+      return null;
+  }
+}
+function changeInlineCardPresence(workflow, input) {
+  const cardId = requiredText(input.cardId, "cardId");
+  const { kind } = input;
+  const cards = cardCollection(workflow, kind);
+  if (!cards || !workflow.receipts.some(({ inlineCard }) => inlineCard?.id === cardId && inlineCard.kind === kind)) {
+    throw new WorkflowError(404, "This card was not created on the Canvasight project tree.", "workflow_card_not_found");
+  }
+  const index = cards.findIndex(({ id }) => id === cardId);
+  const removed = workflow.undoneCards ??= [];
+  const removedIndex = removed.findIndex(({ card }) => card.id === cardId);
+  if (input.action === "undo-add-card") {
+    if (index < 0 && removedIndex >= 0) return false;
+    const card = cards[index];
+    if (!card) throw new WorkflowError(404, "Canvasight card could not be found.", "workflow_card_not_found");
+    const draftTickets = workflow.draft?.feature.issues.flatMap(({ tickets }) => tickets) ?? [];
+    if (kind === "ticket" && card.status !== "todo" || workflow.issues.some(({ featureId: featureId2 }) => featureId2 === cardId) || workflow.tickets.some(({ issueId: issueId2, dependsOn: dependsOn2 }) => issueId2 === cardId || dependsOn2.includes(cardId)) || draftTickets.some(({ dependsOn: dependsOn2 }) => dependsOn2.includes(cardId)) || (workflow.notes ?? []).some(({ parentId: parentId2 }) => parentId2 === cardId)) {
+      throw conflict("Undo the child cards or remove their references before undoing this card.", "workflow_card_undo_conflict");
+    }
+    removed.push({ index, card });
+    cards.splice(index, 1);
+    return true;
+  }
+  if (index >= 0) return false;
+  if (removedIndex < 0) throw new WorkflowError(404, "Canvasight card could not be restored.", "workflow_card_not_found");
+  const entry = removed[removedIndex];
+  const { featureId, issueId, parentId, dependsOn = [] } = entry.card;
+  const hasCard = (list, id) => list.some((card) => card.id === id);
+  if (featureId && !hasCard(workflow.features, featureId) || issueId && !hasCard(workflow.issues, issueId) || parentId && parentId !== projectCardId && ![workflow.features, workflow.issues, workflow.tickets].some((list) => hasCard(list, parentId)) || dependsOn.some((dependency) => !hasCard(workflow.tickets, dependency))) {
+    throw conflict("Restore this card's parent and prerequisites before redoing it.", "workflow_card_redo_conflict");
+  }
+  cards.splice(entry.index, 0, entry.card);
+  removed.splice(removedIndex, 1);
   return true;
 }
 function editCard(workflow, input) {
   const { kind, base, changes } = input;
   const cardId = requiredText(input.cardId, "cardId");
-  const collection = kind === "feature" ? workflow.features : kind === "issue" ? workflow.issues : kind === "ticket" ? workflow.tickets : kind === "note" ? workflow.notes ?? [] : null;
+  const collection = cardCollection(workflow, kind);
   if (kind !== "project" && !collection) throw badInput("Unsupported Canvasight card kind.");
+  const allowed = kind === "ticket" ? ["title", "description", "acceptance", "dependsOn"] : ["title", "description"];
   for (const values of [base, changes]) {
-    if (!values || typeof values !== "object" || Array.isArray(values) || Object.entries(values).some(([field, value]) => field !== "title" && field !== "description" || typeof value !== "string")) {
-      throw badInput("Card edits may only contain title and description text.");
+    if (!values || typeof values !== "object" || Array.isArray(values) || Object.entries(values).some(([field, value]) => !allowed.includes(field) || (field === "dependsOn" ? !Array.isArray(value) || value.some((id) => typeof id !== "string") : typeof value !== "string"))) {
+      throw badInput("Card edits may only contain these fields: ".concat(allowed.join(", "), ". Prerequisites must be an array of Ticket IDs."));
     }
   }
   const fields = Object.keys(changes);
   if (!fields.length || fields.some((field) => !Object.hasOwn(base, field))) {
-    throw badInput("Provide the previous text for every edited card field.");
+    throw badInput("Provide the previous value for every edited card field.");
   }
   const next = { ...changes };
   if (Object.hasOwn(next, "title")) next.title = requiredText(next.title, "Card title");
+  if (Object.hasOwn(next, "acceptance")) next.acceptance = optionalText(next.acceptance, "Ticket acceptance");
+  if (Object.hasOwn(next, "dependsOn")) next.dependsOn = normalizedDependencies(next.dependsOn, "Ticket");
   const card = kind === "project" && cardId === projectCardId ? workflow.project ?? {} : collection?.find(({ id }) => id === cardId);
   if (!card) throw new WorkflowError(404, "Canvasight card not found in this project.", "workflow_card_not_found");
   const current = kind === "project" ? { title: base.title, description: "", ...card } : card;
-  const changed = fields.filter((field) => current[field] !== next[field]);
-  const stale = changed.filter((field) => current[field] !== base[field]);
+  const matches = (field, value) => field === "dependsOn" ? current.dependsOn.length === value.length && current.dependsOn.every((dep, index) => dep === value[index]) : current[field] === value;
+  const changed = fields.filter((field) => !matches(field, next[field]));
+  const stale = changed.filter((field) => !matches(field, base[field]));
   if (stale.length) {
-    throw conflict("This card changed while you were editing it. Reload its current text before saving.", "workflow_card_changed", { fields: stale });
+    throw conflict("This card changed while you were editing it. Reload its current values before saving.", "workflow_card_changed", { fields: stale });
   }
   if (!changed.length) return false;
+  if (changed.includes("acceptance") || changed.includes("dependsOn")) verifyStatus(card, "todo");
+  if (changed.includes("dependsOn")) validateTicketDependencies(workflow, cardId, next.dependsOn);
   Object.assign(card, next);
   if (kind === "project") workflow.project = card;
   return true;
+}
+function validateTicketDependencies(workflow, cardId, prerequisites) {
+  const byId = new Map(workflow.tickets.map((ticket) => [ticket.id, ticket]));
+  const waiting = prerequisites.slice();
+  const seen = /* @__PURE__ */ new Set();
+  while (waiting.length) {
+    const id = waiting.pop();
+    if (id === cardId) throw badInput("Ticket prerequisites cannot create a cycle.");
+    if (seen.has(id)) continue;
+    const prerequisite = byId.get(id);
+    if (!prerequisite) throw badInput("Unknown prerequisite ".concat(id, "."));
+    seen.add(id);
+    waiting.push(...prerequisite.dependsOn);
+  }
 }
 function workflowTicket(workflow, id) {
   const ticket = workflow.tickets.find((candidate) => candidate.id === id);
@@ -18435,6 +18511,9 @@ function updateWorkflow(workflow, input) {
       return commitFeature(workflow, input);
     case "add-card":
       return addCard(workflow, input);
+    case "undo-add-card":
+    case "redo-add-card":
+      return changeInlineCardPresence(workflow, input);
     case "edit-card":
       return editCard(workflow, input);
     case "submit": {
@@ -18473,6 +18552,9 @@ function prepareWorkflowTicket(workflow, id, language) {
   const blockers = ticket.dependsOn.filter((dependency) => byId.get(dependency)?.status !== "accepted").map((dependency) => ({ id: dependency, title: byId.get(dependency)?.title ?? dependency }));
   if (blockers.length) {
     throw conflict("Unaccepted prerequisites: ".concat(blockers.map(({ title }) => title).join(", "), "."), "workflow_ticket_blocked", { blockers });
+  }
+  if (!ticket.acceptance?.trim()) {
+    throw conflict("Add acceptance criteria before starting this Ticket.", "workflow_acceptance_required");
   }
   const issue2 = workflow.issues.find((item) => item.id === ticket.issueId);
   const feature = issue2 && workflow.features.find((item) => item.id === issue2.featureId);
@@ -18890,7 +18972,7 @@ function createGeneratedImageWriter(dependencies) {
 
 // mcp/server.source.mjs
 var SERVER_NAME = "canvasight";
-var SERVER_VERSION = "0.5.12";
+var SERVER_VERSION = "0.5.13";
 var DEFAULT_PROTOCOL_VERSION = "2024-11-05";
 var CANVASIGHT_WIDGET_URI = "ui://widget/canvasight/canvas.html";
 var CANVASIGHT_FRAMEWORK_QUESTIONS_URI = "ui://widget/canvasight/framework-questions.html";

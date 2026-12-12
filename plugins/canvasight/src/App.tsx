@@ -110,7 +110,8 @@ import {
   type CanvasTool
 } from "./components/CanvasToolbars";
 import { RightDrawer } from "./components/RightDrawer";
-import { ProjectWorkflow } from "./components/ProjectWorkflow";
+import { ProjectWorkflow, type ProjectWorkflowControls, type ProjectWorkflowState } from "./components/ProjectWorkflow";
+import { pendingDependencies } from "./domain/projectWorkflow";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { StartupFailurePanel } from "./components/StartupFailurePanel";
 import { WorkspaceStartupSkeleton } from "./components/WorkspaceStartupSkeleton";
@@ -257,6 +258,9 @@ function setTemplateDragImage(event: DragEvent<HTMLElement>, template: NodeTempl
 function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWorkspaceProps): ReactElement {
   const { language, t } = useI18n();
   const [workflowProjectPath, setWorkflowProjectPath] = useState<string | null>(null);
+  const [workspaceView, setWorkspaceView] = useState<"free" | "tree" | "board">("free");
+  const [workflowState, setWorkflowState] = useState<ProjectWorkflowState | null>(null);
+  const workflowRef = useRef<ProjectWorkflowControls>(null);
   const workflowEntryRef = useRef<HTMLButtonElement | null>(null);
   const {
     canRedo,
@@ -427,7 +431,21 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
   const markdownNode = useMemo(() => semanticNodes.find((node) => node.id === markdownNodeId) ?? null, [markdownNodeId, semanticNodes]);
   const activePage = useMemo(() => pages.find((page) => page.id === activePageId) ?? pages[0] ?? null, [activePageId, pages]);
   const activePageName = activePage?.name ?? t("page.untitled");
-  const workflowVisible = Boolean(project && project.path === workflowProjectPath);
+  const workflowMounted = Boolean(project && project.path === workflowProjectPath);
+  const workflowVisible = workflowMounted && workspaceView !== "free";
+  const activeWorkflow = workflowState?.projectPath === project?.path ? workflowState : null;
+  const workflowTickets = activeWorkflow?.tickets;
+  const workflowTicketId = activeWorkflow?.selectedId ?? null;
+  const workflowTicket = workflowTickets?.find(ticket => ticket.id === workflowTicketId);
+  const workflowTaskNodes = useMemo<ScatterNode[]>(() => (workflowTickets ?? []).map(ticket => ({
+    id: ticket.id, type: "task", position: { x: 0, y: 0 },
+    data: { title: ticket.title, body: ticket.description, attachments: [], runMode: "node", effort: "medium" }
+  })), [workflowTickets]);
+  const canRunWorkflowTicket = useCallback((id: string) => {
+    const ticket = workflowTickets?.find(item => item.id === id);
+    return Boolean(ticket && !activeWorkflow?.busy && ticket.status === "todo" && ticket.acceptance.trim()
+      && pendingDependencies(ticket, workflowTickets ?? []).length === 0);
+  }, [activeWorkflow?.busy, workflowTickets]);
   const canToggleMarkdown = Boolean(project && (selectedNode || markdownNode || drawer === "markdown"));
   const canRun = Boolean(project && selectedNode && (
     selectedNode.type === "task"
@@ -2454,18 +2472,68 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
     setDrawer("markdown");
   }, [drawer, markdownNode, project, selectedNode, setDrawer]);
 
+  const openWorkspaceView = useCallback((view: "free" | "tree" | "board") => {
+    if (!project) return;
+    if (view !== "free") setWorkflowProjectPath(project.path);
+    setWorkspaceView(view);
+    setDrawer(null);
+    setSpacePanActive(false);
+  }, [project, setDrawer]);
+
+  const toggleActiveMarkdown = useCallback(() => {
+    if (!workflowVisible) toggleMarkdownDrawer();
+    else if (drawer === "markdown" || workflowTicketId) setDrawer(drawer === "markdown" ? null : "markdown");
+  }, [drawer, setDrawer, toggleMarkdownDrawer, workflowTicketId, workflowVisible]);
+
+  const addWorkflowChild = useCallback(() => {
+    const button = canvasShellRef.current?.querySelector<HTMLButtonElement>(".canvas-toolbar [data-workflow-add]");
+    const bounds = button?.getBoundingClientRect() ?? canvasShellRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    workflowRef.current?.addChild({ clientX: bounds.left + bounds.width / 2, clientY: bounds.top, focusTarget: button ?? undefined });
+  }, []);
+
+  const fitActiveCanvas = useCallback(() => {
+    if (workflowVisible && workspaceView === "board") {
+      setWorkspaceView("tree");
+      requestAnimationFrame(() => workflowRef.current?.fit());
+    } else if (workflowVisible) workflowRef.current?.fit();
+    else fitCanvas();
+  }, [workflowVisible, workspaceView, fitCanvas]);
+
   useEffect(() => {
     function isSpaceKey(event: KeyboardEvent): boolean {
       return event.code === "Space" || event.key === " ";
     }
 
     function handleKeyDown(event: KeyboardEvent): void {
-      if (workflowVisible) return;
       const targetIsEditable = isEditableTarget(event.target);
       const targetIsKeyboardInteractive = isKeyboardInteractiveTarget(event.target);
       const targetNodeId = nodeIdFromElementTarget(event.target);
       const targetNodeIsSelected = targetNodeId !== null && selectedNodes.some((node) => node.id === targetNodeId);
       const hasPrimaryModifier = event.metaKey || event.ctrlKey;
+
+      if (workflowVisible) {
+        if (targetIsEditable || targetIsKeyboardInteractive || event.defaultPrevented || event.isComposing) return;
+        const key = event.key.toLowerCase();
+        if (workspaceView === "tree" && isSpaceKey(event)) {
+          event.preventDefault();
+          setSpacePanActive(true);
+        } else if (hasPrimaryModifier && !event.altKey) {
+          const action = key === "z" ? () => event.shiftKey ? workflowRef.current?.redo() : workflowRef.current?.undo()
+            : !event.shiftKey && key === "0" && workspaceView === "tree" ? fitActiveCanvas
+              : !event.shiftKey && key === "n" && workspaceView === "tree" ? addWorkflowChild
+                : !event.shiftKey && key === "enter" ? () => workflowRef.current?.run()
+                  : event.shiftKey && key === "t" ? toggleTasksDrawer
+                    : event.shiftKey && key === "l" ? toggleTemplatesDrawer
+                      : event.shiftKey && key === "m" ? toggleActiveMarkdown
+                        : null;
+          if (action) { event.preventDefault(); action(); }
+        } else if (workspaceView === "tree" && !event.altKey && !event.shiftKey && (key === "v" || key === "h")) {
+          event.preventDefault();
+          selectCanvasTool(key === "v" ? "select" : "pan");
+        }
+        return;
+      }
 
       if (project && shouldDeleteCanvasSelection({
         key: event.key,
@@ -2565,7 +2633,6 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
 
     function handleKeyUp(event: KeyboardEvent): void {
       if (!isSpaceKey(event) || isKeyboardInteractiveTarget(event.target)) return;
-      if (workflowVisible) return;
       event.preventDefault();
       setSpacePanActive(false);
     }
@@ -2582,7 +2649,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", resetSpacePan);
     };
-  }, [workflowVisible, addNode, copySelectedNodes, deleteSelectedNodes, fitCanvas, groupSelectedNodes, project, redo, runActiveNode, selectedNodes, toggleMarkdownDrawer, toggleTasksDrawer, toggleTemplatesDrawer, undo, ungroupSelection]);
+  }, [workflowVisible, workspaceView, addWorkflowChild, fitActiveCanvas, selectCanvasTool, toggleActiveMarkdown, addNode, copySelectedNodes, deleteSelectedNodes, fitCanvas, groupSelectedNodes, project, redo, runActiveNode, selectedNodes, toggleMarkdownDrawer, toggleTasksDrawer, toggleTemplatesDrawer, undo, ungroupSelection]);
 
   return (
     <CanvasActionsProvider actions={canvasActions}>
@@ -2650,7 +2717,6 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
         >
           {project ? (
             <>
-              <div className="workflow-canvas-content" inert={workflowVisible}>
               <div className="canvas-page-toolbar" aria-label={t("page.toolbar")}>
                 {renamingPage ? (
                   <input
@@ -2710,14 +2776,14 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
                                   selected={page.id === activePageId}
                                   role="menuitemradio"
                                   aria-checked={page.id === activePageId}
-                                  onClick={() => setActivePageId(page.id)}
+                                  onClick={() => { openWorkspaceView("free"); setActivePageId(page.id); }}
                                 />
                               </RadixDropdownMenu.Item>
                             </TooltipAnchor>
                           ))}
                           <span className="canvas-page-menu-divider" aria-hidden />
                           <RadixDropdownMenu.Item asChild>
-                            <DropdownMenuItem icon="plus-lg" label={t("page.new")} onClick={handleCreatePage} />
+                            <DropdownMenuItem icon="plus-lg" label={t("page.new")} onClick={() => { openWorkspaceView("free"); handleCreatePage(); }} />
                           </RadixDropdownMenu.Item>
                         </DropdownMenu>
                       </RadixDropdownMenu.Content>
@@ -2725,7 +2791,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
                   </RadixDropdownMenu.Root>
                 )}
                 <TooltipAnchor label={t("page.new")} side="bottom" align="start">
-                  <IconButton className="canvas-page-button" filled={false} icon="plus-lg" size="lg" aria-label={t("page.new")} onClick={handleCreatePage} />
+                  <IconButton className="canvas-page-button" filled={false} icon="plus-lg" size="lg" aria-label={t("page.new")} onClick={() => { openWorkspaceView("free"); handleCreatePage(); }} />
                 </TooltipAnchor>
                 <RadixDropdownMenu.Root>
                   <RadixDropdownMenu.Trigger asChild>
@@ -2735,21 +2801,21 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
                     <RadixDropdownMenu.Content className="canvas-page-popover" side="bottom" sideOffset={8} align="start">
                       <DropdownMenu className="canvas-page-menu" role="menu">
                         <RadixDropdownMenu.Item asChild>
-                          <DropdownMenuItem icon="edit" label={t("page.rename")} onClick={beginRenamePage} />
+                            <DropdownMenuItem icon="edit" label={t("page.rename")} onClick={() => { openWorkspaceView("free"); beginRenamePage(); }} />
                         </RadixDropdownMenu.Item>
                         <RadixDropdownMenu.Item asChild disabled={!canDeletePage}>
-                          <DropdownMenuItem icon="trash" label={t("page.delete")} disabled={!canDeletePage} onClick={handleDeletePage} />
+                            <DropdownMenuItem icon="trash" label={t("page.delete")} disabled={!canDeletePage} onClick={() => { openWorkspaceView("free"); handleDeletePage(); }} />
                         </RadixDropdownMenu.Item>
                       </DropdownMenu>
                     </RadixDropdownMenu.Content>
                   </RadixDropdownMenu.Portal>
                 </RadixDropdownMenu.Root>
-                <button ref={workflowEntryRef} className="workflow-entry" type="button" onClick={() => {
-                  setDrawer(null);
-                  setSpacePanActive(false);
-                  setWorkflowProjectPath(project.path);
-                }}>{language === "zh" ? "树模式" : "Tree mode"}</button>
+                <button ref={workflowEntryRef} className="workflow-entry" type="button" aria-pressed={workflowVisible && workspaceView === "tree"}
+                  onClick={() => openWorkspaceView(workflowVisible && workspaceView === "tree" ? "free" : "tree")}>{language === "zh" ? "树模式" : "Tree mode"}</button>
+                {workflowVisible && <button className="workflow-entry" type="button" aria-pressed={workspaceView === "board"}
+                  onClick={() => openWorkspaceView(workspaceView === "board" ? "tree" : "board")}>{language === "zh" ? "看板" : "Board"}</button>}
               </div>
+              <div className="workflow-canvas-content" inert={workflowVisible}>
               <CanvasFlowSurface
                 nodes={renderedNodes}
                 edges={renderedEdges}
@@ -2773,48 +2839,50 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
                 onNodesChange={onNodesChange}
                 onPaneClick={handlePaneClick}
               />
+              </div>
+              {workflowMounted && <ProjectWorkflow ref={workflowRef} key={project.path} projectName={project.name} projectPath={project.path}
+                visible={workflowVisible} view={workspaceView === "board" ? "board" : "tree"} onState={setWorkflowState}
+                panModeActive={panModeActive} onClose={() => {
+                  openWorkspaceView("free");
+                  requestAnimationFrame(() => workflowEntryRef.current?.focus());
+                }} />}
               <CanvasRunToolbar
-                canRun={canRun}
-                canToggleMarkdown={canToggleMarkdown}
+                canRun={workflowVisible ? Boolean(workflowTicketId && canRunWorkflowTicket(workflowTicketId)) : canRun}
+                canToggleMarkdown={workflowVisible ? Boolean(workflowTicketId || drawer === "markdown") : canToggleMarkdown}
                 drawer={drawer}
-                onRefresh={refreshLatestDocument}
-                onRun={runActiveNode}
-                onToggleMarkdown={toggleMarkdownDrawer}
+                onRefresh={workflowVisible ? () => workflowRef.current?.refresh() : refreshLatestDocument}
+                onRun={workflowVisible ? () => workflowRef.current?.run() : runActiveNode}
+                onToggleMarkdown={toggleActiveMarkdown}
                 onToggleTasks={toggleTasksDrawer}
                 onToggleTemplates={toggleTemplatesDrawer}
-                refreshingDocument={refreshingDocument}
+                refreshingDocument={workflowVisible ? Boolean(activeWorkflow?.busy) : refreshingDocument}
                 t={t}
               />
               <CanvasActionsToolbar
-                canRedo={canRedo}
-                canUndo={canUndo}
-                onFit={fitCanvas}
+                canRedo={workflowVisible ? Boolean(!activeWorkflow?.busy && activeWorkflow?.redo) : canRedo}
+                canUndo={workflowVisible ? Boolean(!activeWorkflow?.busy && activeWorkflow?.undo) : canUndo}
+                onFit={fitActiveCanvas}
                 onOpenSettings={onOpenSettings}
-                onRedo={redo}
-                onUndo={undo}
+                onRedo={workflowVisible ? () => workflowRef.current?.redo() : redo}
+                onUndo={workflowVisible ? () => workflowRef.current?.undo() : undo}
                 t={t}
               />
               <CanvasCreationToolbar
-                canGroup={canGroup}
-                canUngroup={canUngroup}
+                canGroup={!workflowVisible && canGroup}
+                canUngroup={!workflowVisible && canUngroup}
+                canAddAsset={!workflowVisible}
                 canvasTool={canvasTool}
                 onAddAsset={chooseFilesForCanvas}
-                onAddNode={addNode}
+                canAddNode={!workflowVisible || workspaceView === "tree"}
+                onAddNode={workflowVisible ? addWorkflowChild : addNode}
                 onGroup={groupSelectedNodes}
                 onSelectTool={selectCanvasTool}
-                onSetZoom={selectCanvasZoom}
+                onSetZoom={workflowVisible ? value => workflowRef.current?.zoom(value) : selectCanvasZoom}
                 onUngroup={ungroupSelection}
                 panModeActive={panModeActive}
                 t={t}
-                viewportZoom={viewportZoom}
+                viewportZoom={workflowVisible ? activeWorkflow?.zoom ?? 1 : viewportZoom}
               />
-              </div>
-              {workflowVisible && (
-                <ProjectWorkflow key={project.path} projectName={project.name} projectPath={project.path} onClose={() => {
-                  setWorkflowProjectPath(null);
-                  requestAnimationFrame(() => workflowEntryRef.current?.focus());
-                }} />
-              )}
             </>
           ) : (
             <div className="empty-workspace canvasight-empty">
@@ -2825,18 +2893,20 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
 
         <RightDrawer
           drawer={drawer}
-          nodes={semanticNodes}
-          edges={edges}
+          nodes={workflowVisible ? workflowTaskNodes : semanticNodes}
+          edges={workflowVisible ? [] : edges}
           templates={templates}
           templateSearch={templateSearch}
-          selectedNodeId={selectedNodeId}
-          markdownNodeId={markdownNodeId}
-          markdown={markdownResult.markdown}
-          markdownAttachments={markdownResult.attachments}
-          currentRunMode={selectedRunMode}
-          onLocateNode={locateNode}
-          onSelectNode={selectNode}
-          onRunNode={runNode}
+          selectedNodeId={workflowVisible ? workflowTicketId : selectedNodeId}
+          markdownNodeId={workflowVisible ? workflowTicketId : markdownNodeId}
+          markdown={workflowVisible ? (workflowTicket ? [`# ${workflowTicket.title}`, workflowTicket.description, workflowTicket.acceptance].filter(Boolean).join("\n\n") : "") : markdownResult.markdown}
+          markdownAttachments={workflowVisible ? [] : markdownResult.attachments}
+          currentRunMode={workflowVisible ? "node" : selectedRunMode}
+          taskCanRun={workflowVisible ? canRunWorkflowTicket : undefined}
+          templatesDraggable={!workflowVisible}
+          onLocateNode={workflowVisible ? id => { setWorkspaceView("tree"); workflowRef.current?.locate(id); } : locateNode}
+          onSelectNode={workflowVisible ? id => { workflowRef.current?.select(id); workflowRef.current?.locate(id); } : selectNode}
+          onRunNode={workflowVisible ? id => workflowRef.current?.run(id) : runNode}
           onDeleteTemplate={requestDeleteTemplate}
           onTemplateSearchChange={setTemplateSearch}
           onTemplateDragStart={handleTemplateDragStart}
@@ -2883,7 +2953,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
             if (deleteTemplateRequest) void deleteTemplate(deleteTemplateRequest.id);
           }}
         />
-        {connectedNodeMenuRequest ? (
+        {!workflowVisible && connectedNodeMenuRequest ? (
           <ConnectedNodeMenu
             request={connectedNodeMenuRequest}
             onClose={() => setConnectedNodeMenuRequest(null)}

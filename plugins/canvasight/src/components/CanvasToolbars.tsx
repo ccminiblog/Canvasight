@@ -135,6 +135,8 @@ export const CanvasActionsToolbar = memo(CanvasActionsToolbarComponent);
 CanvasActionsToolbar.displayName = "CanvasActionsToolbar";
 
 type CanvasCreationToolbarProps = {
+  canAddAsset?: boolean;
+  canAddNode?: boolean;
   canGroup: boolean;
   canUngroup: boolean;
   canvasTool: CanvasTool;
@@ -150,6 +152,8 @@ type CanvasCreationToolbarProps = {
 };
 
 function CanvasCreationToolbarComponent({
+  canAddAsset = true,
+  canAddNode = true,
   canGroup,
   canUngroup,
   canvasTool,
@@ -167,10 +171,10 @@ function CanvasCreationToolbarComponent({
   return (
     <div className="canvas-toolbar" aria-label={t("canvas.tools")}>
       <TooltipAnchor label={t("canvas.addNode")} shortcut={shortcuts.addNode}>
-        <IconButton className="canvas-toolbar-button" filled={false} icon="plus-lg" size="lg" aria-label={t("canvas.addNode")} onClick={onAddNode} />
+        <IconButton className="canvas-toolbar-button" filled={false} icon="plus-lg" size="lg" aria-label={t("canvas.addNode")} data-workflow-add disabled={!canAddNode} onClick={onAddNode} />
       </TooltipAnchor>
       <TooltipAnchor label={t("canvas.addAsset")}>
-        <IconButton className="canvas-toolbar-button" filled={false} icon="image-square" size="lg" aria-label={t("canvas.addAsset")} onClick={onAddAsset} />
+        <IconButton className="canvas-toolbar-button" filled={false} icon="image-square" size="lg" aria-label={t("canvas.addAsset")} disabled={!canAddAsset} onClick={onAddAsset} />
       </TooltipAnchor>
       <TooltipAnchor label={t("canvas.group")} shortcut="⌘G">
         <IconButton className="canvas-toolbar-button" filled={false} icon="members" size="lg" aria-label={t("canvas.group")} disabled={!canGroup} onClick={onGroup} />

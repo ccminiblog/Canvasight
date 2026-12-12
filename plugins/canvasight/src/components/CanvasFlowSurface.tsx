@@ -103,15 +103,15 @@ function CanvasFlowSurfaceComponent({ panModeActive, workflow = false, nodeTypes
       nodesDraggable={!panModeActive}
       nodesConnectable={!workflow}
       panActivationKeyCode={null}
-      panOnDrag={workflow || panModeActive}
-      panOnScroll={!workflow}
+      panOnDrag={panModeActive}
+      panOnScroll
       panOnScrollMode={PanOnScrollMode.Free}
       selectionKeyCode={null}
-      selectionOnDrag={!workflow && !panModeActive}
-      zoomActivationKeyCode={workflow ? null : "Meta"}
+      selectionOnDrag={!panModeActive}
+      zoomActivationKeyCode="Meta"
       zoomOnDoubleClick={false}
       zoomOnPinch
-      zoomOnScroll={workflow}
+      zoomOnScroll={false}
     >
       <Background gap={28} size={1} color="rgba(125, 125, 125, 0.22)" />
     </ReactFlow>

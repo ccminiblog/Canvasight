@@ -49,9 +49,10 @@ export interface WorkflowSnapshot {
 
 export type WorkflowDecision = "submit" | "accept" | "return";
 export type WorkflowCardKind = "feature" | "issue" | "ticket" | "note";
-export type WorkflowCardText = { title?: string; description?: string };
+export type WorkflowCardText = { title?: string; description?: string; acceptance?: string; dependsOn?: string[] };
 export type WorkflowChange =
-  | { action: "add-card"; requestId: string; kind: WorkflowCardKind; parentId?: string; title: string; description: string; acceptance?: string; dependsOn?: string[] }
+  | { action: "add-card"; requestId: string; kind: WorkflowCardKind; parentId?: string; title: string; description: string; acceptance?: string; dependsOn?: string[]; inline?: boolean }
+  | { action: "undo-add-card" | "redo-add-card"; kind: WorkflowCardKind; cardId: string }
   | { action: "edit-card"; kind: WorkflowCardKind | "project"; cardId: string; base: WorkflowCardText; changes: WorkflowCardText }
   | { action: "commit"; requestId: string; feature: FeatureDraft }
   | { action: "discard"; requestId: string }

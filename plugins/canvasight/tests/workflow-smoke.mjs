@@ -374,7 +374,7 @@ test("edit workflow card text in place without losing sibling edits or Ticket st
       edit("issue", issueCard.id, { description: markup }, { description: 42 }),
       edit("issue", issueCard.id, {}, { description: "" }),
       edit("ticket", integration.id, { status: "todo" }, { status: "accepted" }),
-      edit("ticket", integration.id, { description: integration.description, dependsOn: integration.dependsOn }, { description: "" }),
+      edit("ticket", integration.id, { dependsOn: integration.dependsOn }, { dependsOn: "not-an-array" }),
       edit("feature", featureCard.id, {}, {})
     ];
     for (const input of invalid) {
@@ -485,6 +485,98 @@ test("attach editable Notes to workflow cards without adding executable Tickets"
     assert.deepEqual(await h.request(first.workflow, edit), updated);
     assert.equal((await h.request(first.workflow, { ...edit, changes: { description: "过期正文" } }, 409)).code, "workflow_card_changed");
     assert.deepEqual(await h.request(first.workflow), updated);
+  } finally {
+    await h.stopDaemon();
+    await fsp.rm(h.root, { recursive: true, force: true });
+  }
+});
+
+test("create inline cards and undo or redo their creation without losing edits or identity", { timeout: 30_000 }, async () => {
+  const h = await harness();
+  try {
+    await h.startDaemon();
+    const first = await h.openSession();
+    const other = await h.openSession("workflow-inline-replay");
+    const add = (kind, requestId, parentId) => ({ action: "add-card", kind, requestId, title: "新节点", parentId, inline: true });
+    const history = (action, kind, cardId) => ({ action, kind, cardId });
+    const firstRequest = add("feature", "inline-feature");
+    const [firstResult, replay] = await Promise.all([
+      h.request(first.workflow, firstRequest), h.request(other.workflow, firstRequest)
+    ]);
+    assert.deepEqual(firstResult, replay);
+    const [featureCard] = firstResult.features;
+    assert.equal(featureCard.description, "");
+    const [issue] = (await h.request(first.workflow, add("issue", "inline-issue", featureCard.id))).issues;
+    const ticketRequest = add("ticket", "inline-ticket", issue.id);
+    const [createdTicket] = (await h.request(first.workflow, ticketRequest)).tickets;
+    assert.deepEqual([createdTicket.description, createdTicket.acceptance], ["", ""]);
+    const edited = (await h.request(first.workflow, {
+      action: "edit-card", kind: "ticket", cardId: createdTicket.id,
+      base: { title: createdTicket.title, description: "" }, changes: { title: "Editable child", description: "**Preserve this edit.**\n" }
+    })).tickets[0];
+
+    const undoFeature = history("undo-add-card", "feature", featureCard.id);
+    assert.equal((await h.request(first.workflow, undoFeature, 409)).code, "workflow_card_undo_conflict");
+    const undoTicket = history("undo-add-card", "ticket", createdTicket.id);
+    const withoutTicket = await h.request(first.workflow, undoTicket);
+    assert.deepEqual(withoutTicket.tickets, []);
+    assert.deepEqual(await h.request(other.workflow, undoTicket), withoutTicket);
+    assert.deepEqual(await h.request(other.workflow, ticketRequest), withoutTicket);
+
+    await h.stopDaemon();
+    await h.startDaemon();
+    const reopened = await h.openSession();
+    const undoIssue = history("undo-add-card", "issue", issue.id);
+    const redoTicket = history("redo-add-card", "ticket", createdTicket.id);
+    await h.request(reopened.workflow, undoIssue);
+    assert.equal((await h.request(reopened.workflow, redoTicket, 409)).code, "workflow_card_redo_conflict");
+    await h.request(reopened.workflow, history("redo-add-card", "issue", issue.id));
+    const redone = await h.request(reopened.workflow, redoTicket);
+    assert.deepEqual(redone.tickets, [edited]);
+    assert.deepEqual(await h.request(reopened.workflow, redoTicket), redone);
+    assert.equal((await h.request(reopened.workflow, history("undo-add-card", "issue", createdTicket.id), 404)).code, "workflow_card_not_found");
+    assert.deepEqual(await h.request(reopened.workflow), redone);
+  } finally {
+    await h.stopDaemon();
+    await fsp.rm(h.root, { recursive: true, force: true });
+  }
+});
+
+test("configure inline Ticket acceptance and prerequisites without weakening the launch gate", { timeout: 30_000 }, async () => {
+  const h = await harness();
+  try {
+    await h.startDaemon();
+    const first = await h.openSession();
+    const tree = await h.request(first.workflow, { action: "commit", requestId: "for-inline-dependencies", feature });
+    const [prerequisite, , integration] = tree.tickets;
+    const inline = (await h.request(first.workflow, {
+      action: "add-card", kind: "ticket", title: "验证交付", requestId: "configure-inline", parentId: tree.issues[1].id, inline: true
+    })).tickets.at(-1);
+    assert.equal((await h.request(first.run, { workflowTicketId: inline.id }, 409)).code, "workflow_acceptance_required");
+    const edit = (cardId, base, changes) => ({ action: "edit-card", cardId, kind: "ticket", base, changes });
+    const configure = edit(inline.id, { acceptance: "", dependsOn: [] }, { acceptance: "The API is verified.", dependsOn: [prerequisite.id] });
+    const configured = await h.request(first.workflow, configure);
+    assert.deepEqual(await h.request(first.workflow, configure), configured);
+    assert.equal((await h.request(first.run, { workflowTicketId: inline.id }, 409)).code, "workflow_ticket_blocked");
+    const external = await h.request("/api/sessions", { projectPath: h.otherProjectPath });
+    const externalRoute = `/api/sessions/${external.session.sessionId}/workflow`;
+    const externalTree = await h.request(externalRoute, { action: "commit", requestId: "foreign-prerequisite", feature });
+    for (const dependsOn of [[inline.id], ["missing-ticket"], [externalTree.tickets[0].id]]) {
+      await h.request(first.workflow, edit(inline.id, { dependsOn: [prerequisite.id] }, { dependsOn }), 400);
+    }
+    await h.request(first.workflow, edit(prerequisite.id, { dependsOn: [] }, { dependsOn: [inline.id] }), 400);
+    await h.request(first.workflow, edit(prerequisite.id, { dependsOn: [] }, { dependsOn: [integration.id] }), 400);
+    assert.equal((await h.request(first.workflow, edit(inline.id, { dependsOn: [] }, { dependsOn: [integration.id] }), 409)).code, "workflow_card_changed");
+    assert.deepEqual(await h.request(first.workflow), configured);
+
+    await h.request(first.run, { workflowTicketId: prerequisite.id });
+    const review = await h.request(first.workflow, { action: "submit", ticketId: prerequisite.id, evidence: "API verified" });
+    await h.request(first.workflow, { action: "accept", ticketId: prerequisite.id, reviewVersion: review.tickets[0].reviewVersion });
+    const started = await h.request(first.run, { workflowTicketId: inline.id });
+    assert.equal(started.workflow.tickets.at(-1).status, "in_progress");
+    assert.equal((await h.request(first.workflow, edit(inline.id, { acceptance: "The API is verified." }, { acceptance: "" }), 409)).code, "workflow_ticket_state_conflict");
+    assert.equal((await h.request(first.workflow, edit(inline.id, { dependsOn: [prerequisite.id] }, { dependsOn: [] }), 409)).code, "workflow_ticket_state_conflict");
+    assert.equal((await h.request(first.workflow, { action: "undo-add-card", kind: "ticket", cardId: inline.id }, 409)).code, "workflow_card_undo_conflict");
   } finally {
     await h.stopDaemon();
     await fsp.rm(h.root, { recursive: true, force: true });

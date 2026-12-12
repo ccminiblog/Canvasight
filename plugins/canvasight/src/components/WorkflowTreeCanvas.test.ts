@@ -69,4 +69,13 @@ describe("workflow canvas projection", () => {
     expect(nodes.find(node => node.id === "n")?.data).toMatchObject({ kind: "note", body: "核对输入" });
     expect(nodes.find(node => node.id === "f")?.data).toMatchObject({ progress: { total: 3 } });
   });
+
+  it("reveals the full ancestry of a newly created card under collapsed parents", () => {
+    const { nodes, edges, revealed } = projectWorkflowGraph({ projectName: "TraceBranch", expanded: new Set(), focusCardId: "n", snapshot: {
+      ...snapshot, notes: [{ id: "n", parentId: "c", title: "验收说明", description: "" }]
+    } });
+    expect([...revealed]).toEqual(["f", "i", "c"]);
+    expect(nodes.find(node => node.id === "n")?.data.kind).toBe("note");
+    expect(edges.find(edge => edge.target === "n")?.source).toBe("c");
+  });
 });

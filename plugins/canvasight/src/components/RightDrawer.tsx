@@ -23,6 +23,8 @@ interface RightDrawerProps {
   markdown: string;
   markdownAttachments: Attachment[];
   currentRunMode: RunMode;
+  taskCanRun?: (id: string) => boolean;
+  templatesDraggable?: boolean;
   onLocateNode: (nodeId: string, mode: RunMode) => void;
   onSelectNode: (nodeId: string, mode: RunMode) => void;
   onRunNode: (nodeId: string, mode: RunMode) => void;
@@ -245,6 +247,8 @@ function RightDrawerComponent({
   markdown,
   markdownAttachments,
   currentRunMode,
+  taskCanRun,
+  templatesDraggable = true,
   onLocateNode,
   onSelectNode,
   onRunNode,
@@ -344,7 +348,7 @@ function RightDrawerComponent({
                 return (
                   <TaskItem
                     key={entry.id}
-                    canRun={entry.canRun}
+                    canRun={taskCanRun?.(entry.node.id) ?? entry.canRun}
                     className={isActive ? "is-active" : undefined}
                     flow={entry.flow}
                     meta={entry.meta}
@@ -386,10 +390,10 @@ function RightDrawerComponent({
                 <article
                   key={template.id}
                   className="template-item"
-                  draggable
-                  aria-label={t("drawer.dragTemplate")}
-                  onDragStart={(event) => onTemplateDragStart(template, event)}
-                  onDragEnd={onTemplateDragEnd}
+                  draggable={templatesDraggable}
+                  aria-label={templatesDraggable ? t("drawer.dragTemplate") : undefined}
+                  onDragStart={templatesDraggable ? (event) => onTemplateDragStart(template, event) : undefined}
+                  onDragEnd={templatesDraggable ? onTemplateDragEnd : undefined}
                 >
                   <div className="template-item-main">
                     <div className="template-item-heading">

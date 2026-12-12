@@ -36,7 +36,7 @@ Canvasight 以 [MIT License](LICENSE) 开源，Copyright (c) 2026 Niall Young。
 
 ### 功能树与看板（开发分支）
 
-在画布页栏点击「树模式」。初始显示项目和功能卡，点卡片上的子卡数量逐层展开 Issue 和 Ticket。标题和 Markdown 正文可在卡片上编辑。卡片边缘的 `+` 打开原有节点类型菜单，可新增该层级的子卡或补充说明。也可以在 Codex 对话里描述功能，或点击「拆分功能」后确认草稿。看板和树共用 Ticket 状态，项目工作流保存在 `.scatter/workflow.json`。
+在画布页栏点击「树模式」，中央画布切到项目树，四周工具栏继续可用。初始显示项目和功能卡，点子卡数量逐层展开 Issue 和 Ticket。点卡片边缘的 `+`，选择类型后在父卡旁直接创建并编辑标题，Markdown 正文也可在卡上编辑。Ticket 启动前在详情中填写验收条件、选择前置任务。也可以在 Codex 对话里描述功能，或通过项目卡的 `+` 选择「AI 拆解」。看板和树共用 Ticket 状态，项目工作流保存在 `.scatter/workflow.json`。
 
 开始只提交所选 Ticket。前置 Ticket 全部通过人工验收后，下游才可以开始。提交验收时填写验证结果，退回后重新提交。网页模式使用 Canvasight 现有的浏览器 Run 队列，绑定 Codex 任务后由 `await_canvasight_run` 接收。
 

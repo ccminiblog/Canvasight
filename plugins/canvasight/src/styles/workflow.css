@@ -1,6 +1,7 @@
 .workflow-canvas-content {
   display: contents;
 }
+.workflow-canvas-content[inert] { visibility: hidden; }
 
 .workflow-entry,
 .project-workflow button:not(.task-node *) {
@@ -16,6 +17,11 @@
 
 .workflow-entry {
   white-space: nowrap;
+}
+
+.workflow-entry[aria-pressed="true"] {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
 }
 
 .workflow-entry:hover,
@@ -37,7 +43,7 @@
 
 .project-workflow {
   position: absolute;
-  z-index: 10;
+  z-index: 6;
   inset: 0;
   display: flex;
   flex-direction: column;
@@ -48,6 +54,8 @@
   color: var(--color-text);
   user-select: text;
 }
+
+.project-workflow[hidden] { display: none; }
 
 .project-workflow h1:not(.task-node *),
 .project-workflow h2:not(.task-node *),
@@ -72,21 +80,6 @@
   line-height: var(--line-14);
 }
 
-.workflow-header {
-  position: relative;
-  z-index: 2;
-  top: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 14px;
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--color-border-divider);
-  background: var(--color-background-surface);
-}
-
-.workflow-header span,
 .workflow-notice,
 .workflow-column > p,
 .workflow-column > div > small {
@@ -143,7 +136,7 @@
 .workflow-feedback {
   position: absolute;
   z-index: 4;
-  inset-block-start: 12px;
+  inset-block-start: 68px;
   inset-inline-start: 12px;
   max-width: min(34rem, calc(100% - 24px));
 }
@@ -173,7 +166,7 @@
   flex: 0 0 min(330px, 42%);
   gap: 12px;
   min-height: 0;
-  padding: 14px;
+  padding: 68px 14px 14px;
   border-inline-start: 1px solid var(--color-border-divider);
   background: var(--color-background-surface);
   overflow: auto;
@@ -278,7 +271,7 @@
   grid-template-columns: repeat(4, minmax(146px, 1fr));
   align-items: start;
   gap: 8px;
-  padding: 14px;
+  padding: 68px 14px 64px;
   overflow: auto;
 }
 
@@ -324,15 +317,12 @@
 }
 
 @media (max-width: 650px) {
-  .workflow-header {
-    padding-inline: 10px;
-  }
-
   .workflow-detail {
     position: absolute;
     inset-inline: 0;
     inset-block-end: 0;
     max-height: 62%;
+    padding-block-start: 14px;
     border-inline-start: 0;
     border-block-start: 1px solid var(--color-border-divider);
   }

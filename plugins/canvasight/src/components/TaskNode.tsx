@@ -45,7 +45,7 @@ import { TooltipAnchor } from "./ui/tooltip";
 import { UploadChip } from "./ui/upload-chip";
 
 type TaskNodeProps = NodeProps<Node<ScatterTaskNodeData, "task">> & {
-  workflow?: { kind: string; status?: string; hasParent: boolean; hasChild: boolean; canAdd: boolean; details: ReactNode; controls?: ReactNode };
+  workflow?: { kind: string; status?: string; hasParent: boolean; hasChild: boolean; canAdd: boolean; details: ReactNode; controls?: ReactNode; onTitleFocused?: () => void };
 };
 type EditableField = "title" | "body";
 type EditorSkillQuery = SkillQueryRange & { from: number; to: number };
@@ -104,6 +104,8 @@ function TaskNodeComponent({ id, data, selected, workflow }: TaskNodeProps): Rea
   const skillPickerRef = useRef<HTMLDivElement>(null);
   const skillOptionRefs = useRef<Array<HTMLDivElement | null>>([]);
   const pointerStartedSelectedRef = useRef(false);
+  const autoFocusTitleRef = useRef(false);
+  const notifyTitleFocusedRef = useRef<(() => void) | null>(null);
   const bodyPointerPositionRef = useRef<{ left: number; top: number } | null>(null);
   const isComposingRef = useRef(false);
   const pendingFinishAfterCompositionRef = useRef(false);
@@ -442,11 +444,46 @@ function TaskNodeComponent({ id, data, selected, workflow }: TaskNodeProps): Rea
     finishEditing(editingField);
   }, [editingField, finishEditing, isNodeEditableFocused, selected]);
 
+  const onTitleFocused = workflow?.onTitleFocused;
+  useEffect(() => {
+    if (!onTitleFocused) {
+      autoFocusTitleRef.current = false;
+      return;
+    }
+    if (!selected || autoFocusTitleRef.current) return;
+    autoFocusTitleRef.current = true;
+    notifyTitleFocusedRef.current = onTitleFocused;
+    actions.beginNodeEdit(id);
+    setEditingField("title");
+  }, [actions, id, onTitleFocused, selected]);
+
   useEffect(() => {
     if (editingField === "title") {
-      titleRef.current?.focus();
-      const valueLength = titleRef.current?.value.length ?? 0;
-      titleRef.current?.setSelectionRange(valueLength, valueLength);
+      const title = titleRef.current;
+      if (!title) return;
+      const notifyFocused = notifyTitleFocusedRef.current;
+      if (notifyFocused) {
+        let frame = 0;
+        let failedFrames = 0;
+        const focusTitle = () => {
+          title.focus({ preventScroll: true });
+          if (document.activeElement !== title && failedFrames++ < 8) {
+            frame = requestAnimationFrame(focusTitle);
+            return;
+          }
+          if (document.activeElement !== title) return;
+          notifyTitleFocusedRef.current = null;
+          title.select();
+          notifyFocused();
+        };
+        // Let the shared Radix menu release its focus scope before handing off to the new card.
+        frame = requestAnimationFrame(focusTitle);
+        return () => cancelAnimationFrame(frame);
+      } else if (!workflow || document.activeElement !== title) {
+        title.focus();
+        const valueLength = title.value.length;
+        title.setSelectionRange(valueLength, valueLength);
+      }
       return;
     }
 
