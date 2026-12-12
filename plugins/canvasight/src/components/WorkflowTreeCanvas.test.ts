@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowSnapshot } from "../domain/projectWorkflow";
-import { projectWorkflowGraph, projectWorkflowGroups } from "./WorkflowTreeCanvas";
+import { moveGroupPositions, projectCollapsedWorkflowGroups, projectWorkflowGraph, projectWorkflowGroups } from "./WorkflowTreeCanvas";
 
 const snapshot = {
   features: [{ id: "f", title: "项目创建", description: "从组织空间创建项目" }],
@@ -113,5 +113,50 @@ describe("workflow canvas projection", () => {
     }
     const collapsed = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: grouped });
     expect(projectWorkflowGroups(grouped, collapsed.nodes, heights)).toEqual([]);
+  });
+
+  it("collapses to a native-sized summary and bundles only external edges", () => {
+    const grouped = { ...snapshot, groups: [{ id: "bundle", title: "创建项目", description: "", memberIds: ["i", "a", "b"] }] };
+    const graph = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: grouped, expanded: new Set(["f", "i"]) });
+    const collapsed = new Set(["bundle"]);
+    const [summary] = projectWorkflowGroups(grouped, graph.nodes, new Map(), collapsed);
+    expect(summary).toMatchObject({ style: { width: 320, height: 72 }, data: { collapsed: true } });
+    expect(summary.draggable).toBeUndefined();
+    const projection = projectCollapsedWorkflowGroups(grouped, graph.nodes, graph.edges, collapsed, "bundle");
+    expect(projection.nodes.filter(node => node.hidden).map(node => node.id)).toEqual(["i", "a", "b"]);
+    expect(projection.edges.map(({ source, target }) => [source, target])).toEqual([["workflow-project-root", "f"], ["f", "bundle"], ["bundle", "c"]]);
+    expect(projection.edges.find(edge => edge.target === "c")?.data).toMatchObject({ aggregate: true, count: 1, active: true });
+    expect(graph.edges.find(edge => edge.target === "c")?.source).toBe("i");
+    expect(projectCollapsedWorkflowGroups(grouped, graph.nodes, graph.edges, new Set(), null).edges).toEqual(graph.edges);
+  });
+
+  it("counts bundled links and does not persist synthetic paths", () => {
+    const grouped = { ...snapshot, groups: [{ id: "bundle", title: "创建项目", description: "", memberIds: ["a", "b"] }] };
+    const graph = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: grouped, expanded: new Set(["f", "i"]) });
+    const { edges } = projectCollapsedWorkflowGroups(grouped, graph.nodes, graph.edges, new Set(["bundle"]), null);
+    expect(edges.find(edge => edge.target === "bundle")).toMatchObject({ source: "i", data: { aggregate: true, count: 2 } });
+    expect(graph.edges.filter(edge => edge.source === "i").map(edge => edge.target)).toEqual(["a", "b", "c"]);
+  });
+
+  it("offsets every member from its original position, including hidden members", () => {
+    const positions = { i: { x: 100, y: 20 }, hidden: { x: 160, y: 100 } };
+    const origin = { x: 60, y: 0 };
+    expect(moveGroupPositions(positions, origin, { x: 80, y: 10 })).toEqual({ i: { x: 120, y: 30 }, hidden: { x: 180, y: 110 } });
+    expect(moveGroupPositions(positions, origin, { x: 95, y: -5 })).toEqual({ i: { x: 135, y: 15 }, hidden: { x: 195, y: 95 } });
+    expect(positions.hidden).toEqual({ x: 160, y: 100 });
+  });
+
+  it("resolves hidden members of multiple branches in the same layout", () => {
+    const grouped = { ...snapshot,
+      features: [...snapshot.features, { id: "f2", title: "访问权限", description: "" }],
+      issues: [...snapshot.issues, { id: "i2", featureId: "f2", title: "访问管理", description: "" }],
+      tickets: [...snapshot.tickets, { ...snapshot.tickets[0], id: "d", issueId: "i2", title: "授权" }]
+    };
+    const graph = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: grouped, revealCardIds: ["b", "d"] });
+    expect([...graph.revealed]).toEqual(["f", "i", "f2", "i2"]);
+    const b = graph.nodes.find(node => node.id === "b")!;
+    const d = graph.nodes.find(node => node.id === "d")!;
+    expect(b.position.x).toBe(d.position.x);
+    expect(d.position.y).toBeGreaterThan(b.position.y);
   });
 });

@@ -10,7 +10,7 @@ import { IconButton } from "./ui/icon-button";
 import { TooltipAnchor } from "./ui/tooltip";
 
 type GroupNodeProps = NodeProps<Node<ScatterGroupNodeData, "group">> & {
-  workflow?: { memberCount: number; assetCount: number };
+  workflow?: { memberCount: number; assetCount: number; collapsed: boolean };
 };
 
 function GroupNodeComponent({ id, data, selected, workflow }: GroupNodeProps): ReactElement {
@@ -21,7 +21,7 @@ function GroupNodeComponent({ id, data, selected, workflow }: GroupNodeProps): R
   const [description, setDescription] = useState(data.description);
   const memberCount = useScatterStore((state) => workflow?.memberCount ?? state.nodes.reduce((count, node) => count + Number(node.type !== "group" && node.parentId === id), 0));
   const assetCount = useScatterStore((state) => workflow?.assetCount ?? state.nodes.reduce((count, node) => count + Number(node.type === "asset" && node.parentId === id), 0));
-  const collapsed = useScatterStore((state) => !workflow && state.collapsedGroupIds.includes(id));
+  const collapsed = useScatterStore((state) => workflow?.collapsed ?? state.collapsedGroupIds.includes(id));
   const previousCollapsed = useRef(collapsed);
 
   useEffect(() => setTitle(data.title), [data.title]);
@@ -105,7 +105,7 @@ function GroupNodeComponent({ id, data, selected, workflow }: GroupNodeProps): R
             onClick={() => actions.fitGroup(id)}
           />
         </TooltipAnchor>
-        {!workflow && <><TooltipAnchor className="nodrag" label={collapsed ? t("group.expand") : t("group.collapse")}>
+        <TooltipAnchor className="nodrag" label={collapsed ? t("group.expand") : t("group.collapse")}>
           <IconButton
             className="nodrag"
             filled={false}
@@ -116,9 +116,9 @@ function GroupNodeComponent({ id, data, selected, workflow }: GroupNodeProps): R
             onClick={() => actions.toggleGroup(id)}
           />
         </TooltipAnchor>
-        <TooltipAnchor className="nodrag" label={memberCount ? t("group.run") : t("group.runEmpty")}>
+        {!workflow && <TooltipAnchor className="nodrag" label={memberCount ? t("group.run") : t("group.runEmpty")}>
           <IconButton filled={false} icon="play-1" size="lg" aria-label={memberCount ? t("group.run") : t("group.runEmpty")} disabled={!memberCount} onClick={() => actions.runNode(id, "flow")} />
-        </TooltipAnchor></>}
+        </TooltipAnchor>}
         <RadixDropdownMenu.Root>
           <RadixDropdownMenu.Trigger asChild>
             <IconButton className="nodrag" filled={false} icon="dots-horizontal" size="lg" aria-label={t("task.more")} />

@@ -80,6 +80,7 @@ interface DraftEditor {
 type Edit = Extract<WorkflowChange, { action: "edit-card" }>;
 type HistoryAction = { type: "add"; kind: WorkflowCardKind; id: string }
   | { type: "move"; id: string; from: XYPosition; to: XYPosition }
+  | { type: "move-group"; from: Record<string, XYPosition | null>; to: Record<string, XYPosition> }
   | { type: "edit"; command: Edit }
   | { type: "groups"; from: WorkflowGroup[]; to: WorkflowGroup[] }
   | { type: "assets"; from: WorkflowAsset[]; to: WorkflowAsset[]; oldGroups?: WorkflowGroup[]; newGroups?: WorkflowGroup[] };
@@ -142,6 +143,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   const [history, setHistory] = useState<{ undo: HistoryAction[]; redo: HistoryAction[] }>({ undo: [], redo: [] });
   const historyRef = useRef(history);
   const [positionRestore, setPositionRestore] = useState<{ id: string; position: XYPosition } | null>(null);
+  const [restoreGroupPositions, setRestoreGroupPositions] = useState<Record<string, XYPosition | null> | null>(null);
   const treeRef = useRef<WorkflowTreeControls>(null);
   const [showJson, setShowJson] = useState(false);
   const [waitingForDraft, setWaitingForDraft] = useState(0);
@@ -308,6 +310,8 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
         if (direction === "undo" && selectedId === entry.id) setSelectedId(null);
       } else if (entry.type === "move") {
         setPositionRestore({ id: entry.id, position: direction === "undo" ? entry.from : entry.to });
+      } else if (entry.type === "move-group") {
+        setRestoreGroupPositions({ ...(direction === "undo" ? entry.from : entry.to) });
       } else if (entry.type === "groups") {
         await change({ action: "set-groups", base: direction === "undo" ? entry.to : entry.from,
           groups: direction === "undo" ? entry.from : entry.to });
@@ -502,6 +506,8 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
               onUngroup={ids => changeGroups({ action: "ungroup-cards", ids })}
               onReplaceAsset={replaceAsset} onRemoveAsset={removeAsset}
               onMoveCard={(id, from, to) => remember({ type: "move", id, from, to })}
+              onMoveGroup={(from, to) => remember({ type: "move-group", from, to })}
+              restoreGroupPositions={restoreGroupPositions}
               onStart={start} busy={busy} onSelect={select} selectedTicketId={selectedId} onDraft={openComposer} />
           </div>}
           {snapshot && view === "board" && <div className="workflow-board" aria-label={copy.board}>

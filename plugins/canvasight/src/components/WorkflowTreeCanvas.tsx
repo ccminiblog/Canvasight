@@ -3,8 +3,8 @@ import { nanoid } from "nanoid";
 import { ReactFlowProvider, type Edge, type Node, type NodeChange, type NodeProps, type NodeTypes, type ReactFlowInstance, type XYPosition } from "@xyflow/react";
 import type { ConnectedNodeMenuAnchor, ConnectedNodeMenuRequest, CanvasActions } from "../application/CanvasActionsContext";
 import { CanvasActionsProvider, useCanvasActions } from "../application/CanvasActionsContext";
-import type { Attachment, ScatterAssetNodeData, ScatterGroupNodeData, ScatterTaskNodeData } from "../../shared/types";
-import { assetNodeWidth, groupHeaderHeight, groupMinHeight, groupMinWidth, groupPadding, taskNodeHeight, taskNodeHorizontalGap, taskNodeWidth } from "../domain/canvasGraph";
+import type { Attachment, ScatterAssetNodeData, ScatterGroupNodeData, ScatterNode, ScatterTaskNodeData } from "../../shared/types";
+import { assetNodeWidth, flowEdges, groupHeaderHeight, groupMinHeight, groupMinWidth, groupPadding, taskNodeHeight, taskNodeHorizontalGap, taskNodeWidth } from "../domain/canvasGraph";
 import { ticketProgress, type WorkflowCardKind, type WorkflowChange, type WorkflowSnapshot, type WorkflowTicket } from "../domain/projectWorkflow";
 import { useI18n } from "../lib/i18n";
 import { CanvasFlowSurface } from "./CanvasFlowSurface";
@@ -25,6 +25,7 @@ const projectNodeId = "workflow-project-root";
 const fitViewOptions = { padding: 0.14, maxZoom: 1 };
 const rowGap = 56;
 const columnStride = taskNodeWidth + taskNodeHorizontalGap;
+const collapsedGroupSize = { width: 320, height: 72 };
 const labels = {
   zh: {
     project: "项目", feature: "功能", issue: "Issue", ticket: "Ticket", note: "补充说明",
@@ -63,7 +64,7 @@ type TreeFlowNode = Node<TreeCardData, "workflowCard"> & { type: "workflowCard" 
 type TreeAssetData = ScatterAssetNodeData & { canRemove?: boolean; canReplace?: boolean };
 type TreeAssetNode = Node<TreeAssetData, "workflowAsset"> & { type: "workflowAsset" };
 type TreeMemberNode = TreeFlowNode | TreeAssetNode;
-type TreeGroupData = ScatterGroupNodeData & { memberCount: number; assetCount: number };
+type TreeGroupData = ScatterGroupNodeData & { memberCount: number; assetCount: number; collapsed: boolean };
 type TreeGroupNode = Node<TreeGroupData, "workflowGroup"> & { type: "workflowGroup" };
 
 type GraphOptions = {
@@ -72,6 +73,7 @@ type GraphOptions = {
   expanded?: ReadonlySet<string>;
   heights?: ReadonlyMap<string, number>;
   focusCardId?: string | null;
+  revealCardIds?: readonly string[];
   onToggle?: (nodeId: string) => void;
   onSelect?: (ticket: WorkflowTicket) => void;
   onStart?: (ticket: WorkflowTicket) => void;
@@ -96,6 +98,8 @@ type TreeProps = Pick<GraphOptions, "projectName" | "snapshot" | "onSelect" | "o
   panModeActive?: boolean;
   onMoveCard?: (id: string, previous: XYPosition, next: XYPosition) => void;
   positionRestore?: { id: string; position: XYPosition } | null;
+  onMoveGroup?: (previous: Record<string, XYPosition | null>, next: Record<string, XYPosition>) => void;
+  restoreGroupPositions?: Record<string, XYPosition | null> | null;
 };
 
 export interface WorkflowTreeControls {
@@ -146,12 +150,12 @@ function WorkflowAssetNode({ data, ...props }: NodeProps<TreeAssetNode>) {
 }
 
 function WorkflowGroupNode({ data, ...props }: NodeProps<TreeGroupNode>) {
-  return <GroupNode {...props} data={data} type="group" workflow={{ memberCount: data.memberCount, assetCount: data.assetCount }} />;
+  return <GroupNode {...props} data={data} type="group" workflow={{ memberCount: data.memberCount, assetCount: data.assetCount, collapsed: data.collapsed }} />;
 }
 
 const nodeTypes = { workflowCard: WorkflowTreeNode, workflowAsset: WorkflowAssetNode, workflowGroup: WorkflowGroupNode } as NodeTypes;
 
-export function projectWorkflowGraph({ projectName, snapshot, expanded, heights, focusCardId, onToggle, onSelect, onStart, busy }: GraphOptions) {
+export function projectWorkflowGraph({ projectName, snapshot, expanded, heights, focusCardId, revealCardIds, onToggle, onSelect, onStart, busy }: GraphOptions) {
   const nodes: TreeMemberNode[] = [];
   const edges: Edge[] = [];
   type Branch = { id: string; kind: CardKind | "asset"; title: string; body: string; children: Branch[]; progress?: ReturnType<typeof ticketProgress>; ticket?: WorkflowTicket; asset?: Attachment };
@@ -187,17 +191,21 @@ export function projectWorkflowGraph({ projectName, snapshot, expanded, heights,
   const spanById = new Map<string, number>();
   const height = (branch: Branch) => heights?.get(branch.id) ?? taskNodeHeight;
 
-  function pathToFocusedCard(branch: Branch): Branch[] | undefined {
-    if (branch.id === focusCardId) return [branch];
+  function pathToCard(branch: Branch, id: string): Branch[] | undefined {
+    if (branch.id === id) return [branch];
     for (const child of branch.children) {
-      const path = pathToFocusedCard(child);
+      const path = pathToCard(child, id);
       if (path) return [branch, ...path];
     }
   }
 
-  const focusPath = focusCardId ? pathToFocusedCard(root) : undefined;
-  const revealed = new Set(focusPath?.slice(1, -1).map(branch => branch.id));
-  if (focusPath && focusPath[1]?.kind !== "feature") revealed.add("root-notes");
+  const revealed = new Set<string>();
+  for (const id of [...(revealCardIds ?? []), ...(focusCardId ? [focusCardId] : [])]) {
+    const cardPath = pathToCard(root, id);
+    if (!cardPath || cardPath.length < 2) continue;
+    for (const branch of cardPath.slice(1, -1)) revealed.add(branch.id);
+    if (cardPath[1].kind !== "feature") revealed.add("root-notes");
+  }
   const branchOpen = (id: string) => Boolean(expanded?.has(id) || revealed.has(id));
   const isExpanded = (branch: Branch) => branch.kind === "project" || branchOpen(branch.id);
   const childrenOf = (branch: Branch) => !isExpanded(branch) ? [] : branch.kind === "project" && !branchOpen("root-notes")
@@ -247,7 +255,7 @@ export function projectWorkflowGraph({ projectName, snapshot, expanded, heights,
 
 const memberWidth = (node: TreeMemberNode) => node.type === "workflowAsset" ? assetNodeWidth : taskNodeWidth;
 
-export function projectWorkflowGroups(snapshot: WorkflowSnapshot, nodes: TreeMemberNode[], heights: ReadonlyMap<string, number>): TreeGroupNode[] {
+export function projectWorkflowGroups(snapshot: WorkflowSnapshot, nodes: TreeMemberNode[], heights: ReadonlyMap<string, number>, collapsedIds: ReadonlySet<string> = new Set()): TreeGroupNode[] {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const assetIds = new Set((snapshot.assets ?? []).map(asset => asset.id));
   return (snapshot.groups ?? []).flatMap(group => {
@@ -257,12 +265,37 @@ export function projectWorkflowGroups(snapshot: WorkflowSnapshot, nodes: TreeMem
     const top = Math.min(...members.map(node => node.position.y)) - groupPadding - groupHeaderHeight;
     const right = Math.max(...members.map(node => node.position.x + memberWidth(node))) + groupPadding;
     const bottom = Math.max(...members.map(node => node.position.y + (heights.get(node.id) ?? taskNodeHeight))) + groupPadding;
+    const collapsed = collapsedIds.has(group.id);
     return [{ id: group.id, type: "workflowGroup", position: { x: left, y: top }, ariaLabel: group.title,
-      connectable: false, selectable: true, draggable: false, zIndex: 0,
-      style: { width: Math.max(groupMinWidth, right - left), height: Math.max(groupMinHeight, bottom - top) },
-      data: { title: group.title, description: group.description, memberCount: group.memberIds.length,
+      connectable: false, selectable: true, ...(collapsed ? {} : { dragHandle: ".group-node-header" }), zIndex: 0,
+      style: collapsed ? collapsedGroupSize : { width: Math.max(groupMinWidth, right - left), height: Math.max(groupMinHeight, bottom - top) },
+      data: { title: group.title, description: group.description, memberCount: group.memberIds.length, collapsed,
         assetCount: group.memberIds.filter(id => assetIds.has(id)).length } }];
   });
+}
+
+export function projectCollapsedWorkflowGroups(snapshot: WorkflowSnapshot, nodes: TreeMemberNode[], edges: Edge[], collapsed: ReadonlySet<string>, activeId: string | null) {
+  if (!collapsed.size) return { nodes, edges };
+  const hiddenMembers = new Map<string, string>();
+  for (const group of snapshot.groups ?? []) {
+    if (collapsed.has(group.id)) for (const id of group.memberIds) hiddenMembers.set(id, group.id);
+  }
+  // Give the existing edge aggregator only the collapsed membership projection. The arrays
+  // that carry the workflow's actual lineage are kept independent from display group state.
+  const projected: ScatterNode[] = nodes.map(node => node.type === "workflowAsset"
+    ? { id: node.id, position: node.position, type: "asset", data: node.data, parentId: hiddenMembers.get(node.id) }
+    : { id: node.id, position: node.position, type: "task", data: node.data, parentId: hiddenMembers.get(node.id) });
+  return {
+    nodes: nodes.map(node => hiddenMembers.has(node.id) ? { ...node, hidden: true, selected: false } : node),
+    edges: flowEdges(edges.map(({ id, source, target }) => ({ id, source, target })), projected, [...collapsed], activeId, null, null, null)
+      .map(edge => ({ ...edge, selectable: false, className: "workflow-lineage-edge" }))
+  };
+}
+
+export function moveGroupPositions(previous: Record<string, XYPosition>, origin: XYPosition, position: XYPosition): Record<string, XYPosition> {
+  const offsetX = position.x - origin.x;
+  const offsetY = position.y - origin.y;
+  return Object.fromEntries(Object.entries(previous).map(([id, point]) => [id, { x: point.x + offsetX, y: point.y + offsetY }]));
 }
 
 function newCardPosition(node: TreeMemberNode, parent: TreeMemberNode, nodes: TreeMemberNode[], heights: ReadonlyMap<string, number>): XYPosition {
@@ -286,6 +319,15 @@ function readNodePositions(storageKey: string): Record<string, XYPosition> {
   }
 }
 
+function readCollapsedIds(storageKey: string): Set<string> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
 export function WorkflowTreeCanvas(props: TreeProps) {
   const parentActions = useCanvasActions();
   const { language } = useI18n();
@@ -293,7 +335,9 @@ export function WorkflowTreeCanvas(props: TreeProps) {
   const canvas = useRef<ReactFlowInstance<Node, Edge> | null>(null);
   const surface = useRef<HTMLDivElement>(null);
   const storageKey = `canvasight.workflow-tree.positions:${props.projectPath}`;
+  const collapseKey = `canvasight.workflow-tree.collapsed-groups:${props.projectPath}`;
   const [moved, setMoved] = useState(() => readNodePositions(storageKey));
+  const [collapsed, setCollapsed] = useState(() => readCollapsedIds(collapseKey));
   const [heights, setHeights] = useState(new Map<string, number>());
   const [expanded, setExpanded] = useState(new Set<string>());
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -302,12 +346,16 @@ export function WorkflowTreeCanvas(props: TreeProps) {
   const [optimistic, setOptimistic] = useState<Record<string, EditCard>>({});
   const activeEdits = useRef(new Map<string, EditCard>());
   const reportedSelection = useRef<string[]>([]);
-  const dragOrigin = useRef<{ id: string; position: XYPosition } | null>(null);
+  const dragOrigin = useRef<{ id: string; position: XYPosition; group?: { members: Record<string, XYPosition>; previous: Record<string, XYPosition | null> } } | null>(null);
   const live = useRef({ props, nodes: new Map<string, TreeCardData>(), groups: new Map<string, TreeGroupNode>(), activeId: null as string | null });
 
-  const saveNodePosition = useCallback((id: string, position: XYPosition) => {
+  const savePositions = useCallback((positions: Record<string, XYPosition | null>) => {
     setMoved(current => {
-      const next = { ...current, [id]: position };
+      const next = { ...current };
+      for (const [id, position] of Object.entries(positions)) {
+        if (position) next[id] = position;
+        else delete next[id];
+      }
       try {
         localStorage.setItem(storageKey, JSON.stringify(next));
       } catch {
@@ -317,6 +365,12 @@ export function WorkflowTreeCanvas(props: TreeProps) {
     });
   }, [storageKey]);
 
+  const saveNodePosition = useCallback((id: string, position: XYPosition) => savePositions({ [id]: position }), [savePositions]);
+
+  useEffect(() => {
+    try { localStorage.setItem(collapseKey, JSON.stringify([...collapsed])); } catch { /* Browser storage is optional. */ }
+  }, [collapseKey, collapsed]);
+
   const toggle = useCallback((id: string) => setExpanded(previous => {
     const next = new Set(previous);
     if (next.has(id)) next.delete(id);
@@ -325,6 +379,14 @@ export function WorkflowTreeCanvas(props: TreeProps) {
   }), []);
   const { focusCardId, onFocusHandled, positionRestore } = props;
   const revealId = focusCardId ?? locateId;
+  const revealGroup = revealId ? props.snapshot.groups?.find(group => group.memberIds.includes(revealId))?.id : undefined;
+  const visibleCollapsed = useMemo(() => {
+    if (!revealGroup || !collapsed.has(revealGroup)) return collapsed;
+    return new Set([...collapsed].filter(id => id !== revealGroup));
+  }, [collapsed, revealGroup]);
+  useEffect(() => {
+    if (revealGroup) setCollapsed(current => current.has(revealGroup) ? new Set([...current].filter(id => id !== revealGroup)) : current);
+  }, [revealGroup]);
   const graph = useMemo(() => projectWorkflowGraph({ projectName: props.projectName, snapshot: props.snapshot, expanded, heights,
     focusCardId: revealId, onToggle: toggle, onSelect: props.onSelect, onStart: props.onStart, busy: props.busy }),
   [props.projectName, props.snapshot, props.onSelect, props.onStart, props.busy, expanded, heights, revealId, toggle]);
@@ -333,14 +395,15 @@ export function WorkflowTreeCanvas(props: TreeProps) {
   const focusParent = positionedNodes.find(node => node.id === graph.edges.find(edge => edge.target === focusCardId)?.source);
   const focusPosition = useMemo(() => focusedCard && focusParent && !moved[focusedCard.id]
     ? newCardPosition(focusedCard, focusParent, positionedNodes, heights) : null, [focusedCard, focusParent, positionedNodes, heights, moved]);
-  const groups = useMemo(() => projectWorkflowGroups(props.snapshot, positionedNodes, heights), [props.snapshot, positionedNodes, heights]);
+  const groups = useMemo(() => projectWorkflowGroups(props.snapshot, positionedNodes, heights, visibleCollapsed), [props.snapshot, positionedNodes, heights, visibleCollapsed]);
+  const hiddenSelection = useMemo(() => new Set((props.snapshot.groups ?? []).filter(group => visibleCollapsed.has(group.id)).flatMap(group => group.memberIds)), [props.snapshot.groups, visibleCollapsed]);
   const locatedCard = !focusedCard ? [...positionedNodes, ...groups].find(node => node.id === locateId) : undefined;
   const visibleSelection = useMemo(() => {
     const forced = focusedCard?.id ?? locatedCard?.id;
     if (forced) return [forced];
     const visible = new Set([...positionedNodes, ...groups].map(node => node.id));
-    return selectedIds.filter(id => visible.has(id));
-  }, [focusedCard?.id, locatedCard?.id, selectedIds, positionedNodes, groups]);
+    return selectedIds.filter(id => visible.has(id) && !hiddenSelection.has(id));
+  }, [focusedCard?.id, locatedCard?.id, selectedIds, positionedNodes, groups, hiddenSelection]);
   const selection = useMemo(() => new Set(visibleSelection), [visibleSelection]);
   const activeId = visibleSelection.at(-1) ?? null;
 
@@ -381,9 +444,10 @@ export function WorkflowTreeCanvas(props: TreeProps) {
         } : undefined }
     };
   }), [positionedNodes, optimistic, focusedCard, focusParent, focusPosition, selection, graph.revealed, saveNodePosition, centerCard, onFocusHandled, props.onRemoveAsset, props.onReplaceAsset]);
+  const projected = useMemo(() => projectCollapsedWorkflowGroups(props.snapshot, nodes, graph.edges, visibleCollapsed, activeId), [props.snapshot, nodes, graph.edges, visibleCollapsed, activeId]);
   const renderNodes = useMemo(() => [
-    ...groups.map(group => ({ ...group, selected: selection.has(group.id) })), ...nodes
-  ], [groups, nodes, selection]);
+    ...groups.map(group => ({ ...group, selected: selection.has(group.id) })), ...projected.nodes
+  ], [groups, projected.nodes, selection]);
   live.current = { props, nodes: new Map(nodes.flatMap(node => node.type === "workflowCard" ? [[node.id, node.data]] : [])),
     groups: new Map(groups.map(group => [group.id, group])), activeId };
 
@@ -397,6 +461,10 @@ export function WorkflowTreeCanvas(props: TreeProps) {
   useEffect(() => {
     if (positionRestore) saveNodePosition(positionRestore.id, positionRestore.position);
   }, [positionRestore, saveNodePosition]);
+
+  useEffect(() => {
+    if (props.restoreGroupPositions) savePositions(props.restoreGroupPositions);
+  }, [props.restoreGroupPositions, savePositions]);
 
   useEffect(() => {
     if (!locateId || focusCardId) return;
@@ -457,6 +525,15 @@ export function WorkflowTreeCanvas(props: TreeProps) {
   const actions = useMemo<CanvasActions>(() => ({ ...parentActions, ...editActions, activeConnectedNodeMenu: menu,
     setNodeHover: () => {},
     fitGroup: id => { void canvas.current?.fitView({ ...fitViewOptions, nodes: [{ id }] }); },
+    toggleGroup: id => {
+      setCollapsed(current => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+      setSelectedIds([id]);
+    },
     ungroupNode: id => live.current.props.onUngroup?.([id]),
     deleteNode: id => live.current.props.onRemoveAsset?.(id),
     replaceAsset: id => live.current.props.onReplaceAsset?.(id)
@@ -482,7 +559,14 @@ export function WorkflowTreeCanvas(props: TreeProps) {
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const positions = changes.flatMap(change => change.type === "position" && change.position ? [[change.id, change.position] as const] : []);
-    if (positions.length) setMoved(current => ({ ...current, ...Object.fromEntries(positions) }));
+    const origin = dragOrigin.current;
+    const groupDrag = origin?.group;
+    const groupPosition = groupDrag ? positions.find(([id]) => id === origin.id)?.[1] : undefined;
+    if (origin && groupDrag && groupPosition) {
+      setMoved(current => ({ ...current, ...moveGroupPositions(groupDrag.members, origin.position, groupPosition) }));
+    } else if (!groupDrag && positions.length) {
+      setMoved(current => ({ ...current, ...Object.fromEntries(positions.filter(([id]) => !live.current.groups.has(id))) }));
+    }
     const measured = changes.flatMap(change => change.type === "dimensions" && change.dimensions ? [[change.id, Math.round(change.dimensions.height)] as const] : []);
     if (measured.length) setHeights(current => measured.every(([id, value]) => current.get(id) === value) ? current : new Map([...current, ...measured]));
     const selectionChanges = changes.filter(change => change.type === "select");
@@ -495,6 +579,25 @@ export function WorkflowTreeCanvas(props: TreeProps) {
       return [...next];
     });
   }, []);
+
+  function startDrag(node: Node) {
+    const group = props.snapshot.groups?.find(group => group.id === node.id);
+    if (!group) {
+      dragOrigin.current = { id: node.id, position: node.position };
+      return;
+    }
+    const visible = new Map(positionedNodes.map(node => [node.id, node.position]));
+    const missing = group.memberIds.filter(id => !moved[id] && !visible.has(id));
+    const expandedPositions = missing.length ? new Map(projectWorkflowGraph({
+      projectName: props.projectName, snapshot: props.snapshot, expanded, heights, revealCardIds: missing
+    }).nodes.map(node => [node.id, node.position])) : new Map<string, XYPosition>();
+    const members = Object.fromEntries(group.memberIds.flatMap(id => {
+      const position = moved[id] ?? visible.get(id) ?? expandedPositions.get(id);
+      return position ? [[id, position]] : [];
+    }));
+    const previous = Object.fromEntries(Object.keys(members).map(id => [id, moved[id] ?? null]));
+    dragOrigin.current = { id: node.id, position: node.position, group: { members, previous } };
+  }
 
   const menuCard = menu && live.current.nodes.get(menu.nodeId);
   const menuOptions: ConnectedNodeMenuOption<AddOption>[] = [];
@@ -510,15 +613,21 @@ export function WorkflowTreeCanvas(props: TreeProps) {
     <div ref={surface} className="workflow-tree-canvas" role="region" aria-label={copy.canvas}>
       <CanvasActionsProvider actions={actions}>
         <ReactFlowProvider>
-          <CanvasFlowSurface workflow nodeTypesOverride={nodeTypes} panModeActive={Boolean(props.panModeActive)} nodes={renderNodes} edges={graph.edges}
+          <CanvasFlowSurface workflow nodeTypesOverride={nodeTypes} panModeActive={Boolean(props.panModeActive)} nodes={renderNodes} edges={projected.edges}
             onNodesChange={onNodesChange}
-            onNodeDragStart={(_, node) => { dragOrigin.current = { id: node.id, position: node.position }; }}
+            onNodeDragStart={(_, node) => startDrag(node)}
             onNodeDragStop={(_, node) => {
               const origin = dragOrigin.current;
               dragOrigin.current = null;
               if (!origin || origin.id !== node.id || (origin.position.x === node.position.x && origin.position.y === node.position.y)) return;
-              saveNodePosition(node.id, node.position);
-              props.onMoveCard?.(node.id, origin.position, node.position);
+              if (origin.group) {
+                const next = moveGroupPositions(origin.group.members, origin.position, node.position);
+                savePositions(next);
+                props.onMoveGroup?.(origin.group.previous, next);
+              } else {
+                saveNodePosition(node.id, node.position);
+                props.onMoveCard?.(node.id, origin.position, node.position);
+              }
             }}
             onInit={instance => { canvas.current = instance; props.onZoomChange?.(instance.getViewport().zoom); }}
             onMove={(_, viewport) => props.onZoomChange?.(viewport.zoom)}
