@@ -440,6 +440,7 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   padding: 0 var(--inspector-inset) 16px;
 }
@@ -497,7 +498,6 @@
 }
 .ticket-review-history {
   margin: 0;
-  padding-inline-start: 1rem;
   color: var(--color-text-subtle);
   font-size: var(--text-12);
 }
