@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { XYPosition } from "@xyflow/react";
 import type { ConnectedNodeMenuAnchor } from "../application/CanvasActionsContext";
 import {
@@ -24,7 +24,9 @@ import {
 import { canvasightApi, WorkflowDeliveryUnknownError } from "../lib/canvasightApi";
 import { chooseCanvasFiles, filesToInputs } from "../infrastructure/fileInputs";
 import { useI18n } from "../lib/i18n";
-import { SpecDetails, TicketSpecDetails, skillCheckMessage, ticketSpecMessage } from "./WorkflowSpecDetails";
+import { SpecDetails, TicketDeliveryFiles, TicketReviewEvidence, TicketSpecDetails, skillCheckMessage, ticketSpecMessage } from "./WorkflowSpecDetails";
+import { Icon } from "./ui/icon";
+import { IconButton } from "./ui/icon-button";
 import { WorkflowTreeCanvas, type TreeEdit, type WorkflowTreeControls } from "./WorkflowTreeCanvas";
 
 const labels = {
@@ -202,11 +204,15 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   const parsed = editor ? parseFeatureDraft(editor.source, true) : null;
   const validDraft = editor ? parseFeatureDraft(editor.source) : null;
   const selected = snapshot?.tickets.find((ticket) => ticket.id === selectedId);
+  const selectedIssue = snapshot?.issues.find(issue => issue.id === selected?.issueId);
   const selectedSpec = snapshot?.specs?.find(spec => spec.id === selectedSpecId);
   const selectedBaseline = snapshot?.specs?.find(spec => spec.id === selected?.specBinding?.specId);
   const gate = selected && specGate(selected, selectedBaseline);
   const checkPending = selected && isSkillTicket(selected) && (selected.skillCheck?.result !== "passed" || selected.skillCheck.specVersion !== selected.specBinding?.version);
   const selectedBlocked = selected && snapshot ? pendingDependencies(selected, snapshot.tickets) : [];
+  const inspectorState = selected && ticketInspectorState(selected, gate, selectedBlocked.length > 0, Boolean(checkPending), language === "zh");
+  const manualInProgress = selected?.status === "in_progress" && !isSkillTicket(selected);
+  const showActions = selected && (selected.status === "todo" || manualInProgress || selected.status === "in_review");
   const nameFor = (id: string) => snapshot?.tickets.find((ticket) => ticket.id === id)?.title || id;
   const activeTicketId = view === "tree" ? canvasSelection : selectedId;
   const selectedMembers = canvasSelectionIds.filter(id => id !== "workflow-project-root" && !(snapshot?.groups ?? []).some(group => group.id === id));
@@ -563,6 +569,14 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     );
   }
 
+  function ticketContext(ticket: WorkflowTicket, part: "binding" | "history") {
+    return <TicketSpecDetails part={part} ticket={ticket} specs={snapshot?.specs ?? []}
+      busy={busy} onOpen={openArtifact} onAction={specAction} onOpenSpec={(spec, version) => {
+        selectSpec(spec, version);
+        if (view === "tree") treeRef.current?.locate(spec.id);
+      }} />;
+  }
+
   return (
     <section className="project-workflow" aria-label={copy.panel} hidden={!visible} inert={!visible} onKeyDown={(event) => {
       if (event.key === "Escape" && !busy && !event.defaultPrevented && !event.nativeEvent.isComposing) {
@@ -635,43 +649,73 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
             </section>
           )}
         </aside>}
-        {selected && (
-          <aside className="workflow-detail" aria-label={selected.title}>
-            <header><h2>{selected.title}</h2><button type="button" aria-label={language === "zh" ? "关闭 Ticket 详情" : "Close ticket detail"} onClick={() => setSelectedId(null)}>×</button></header>
-            <p>{status[selected.status]}</p>
-            {selectedBlocked.length > 0 && <p className="workflow-blocked">{copy.pending}：{selectedBlocked.map(nameFor).join("、")}</p>}
-            {gate && <p className="workflow-blocked">{ticketSpecMessage(selected, selectedBaseline, language === "zh")}</p>}
-            {selected.status === "in_progress" && isSkillTicket(selected) && <p className="workflow-notice">
-              {language === "zh" ? "下一步：按当前规格运行检查并提交结果，通过后进入人工验收。" : "Run checks against the current spec and record the result to request human review."}
-            </p>}
-            <TicketSpecDetails ticket={selected} specs={snapshot?.specs ?? []} busy={busy} onOpen={openArtifact} onAction={specAction} onOpenSpec={(spec, version) => { selectSpec(spec, version); if (view === "tree") treeRef.current?.locate(spec.id); }} />
-            <WorkflowField label={copy.ticketDescription}>{selected.description}</WorkflowField>
-            {selected.status === "todo" ? <form className="workflow-card-form" onSubmit={event => { event.preventDefault(); saveCriteria(selected); }}>
-              <label>{copy.acceptance}<textarea rows={3} placeholder={copy.criterionMissing} value={criteria} onChange={event => setCriteria(event.currentTarget.value)} /></label>
-              {(snapshot?.tickets.length ?? 0) > 1 && <fieldset className="workflow-prerequisites">
-                <legend>{copy.prerequisites}</legend>
-                {snapshot!.tickets.filter(ticket => ticket.id !== selected.id).map(ticket => <label key={ticket.id}>
-                  <input type="checkbox" checked={prerequisites.includes(ticket.id)} onChange={event => {
-                    const checked = event.currentTarget.checked;
-                    setPrerequisites(current => checked ? [...current, ticket.id] : current.filter(id => id !== ticket.id));
-                  }} />
-                  <span>{ticket.title} <small>{status[ticket.status]}</small></span>
-                </label>)}
-              </fieldset>}
-              <div className="workflow-actions"><button type="submit" disabled={busy || (criteria.trim() === selected.acceptance && prerequisites.join() === selected.dependsOn.join())}>{copy.saveCriteria}</button></div>
-            </form> : <WorkflowField label={copy.acceptance}>{selected.acceptance}</WorkflowField>}
-            {selected.status === "in_progress" && !isSkillTicket(selected) && (
-              <label>{copy.evidence}<textarea rows={4} placeholder={copy.reason} value={evidence} onChange={(event) => setEvidence(event.currentTarget.value)} /></label>
-            )}
-            {selected.status !== "in_progress" && selected.evidence && <WorkflowField label={copy.evidence}>{selected.evidence}</WorkflowField>}
-            <div className="workflow-actions">
-              {selected.status === "todo" && <button type="button" className="workflow-primary" onClick={() => start(selected)} disabled={busy || !canRun(selected)}>{copy.start}</button>}
-              {selected.status === "in_progress" && !isSkillTicket(selected) && <button type="button" className="workflow-primary" onClick={() => decide(selected, "submit")} disabled={busy || !evidence.trim() || Boolean(gate || checkPending)}>{copy.submit}</button>}
-              {selected.status === "in_review" && <>
-                <button type="button" onClick={() => decide(selected, "return")} disabled={busy}>{copy.return}</button>
-                <button type="button" className="workflow-primary" onClick={() => decide(selected, "accept")} disabled={busy || Boolean(gate || checkPending)}>{copy.accept}</button>
-              </>}
+        {selected && inspectorState && (
+          <aside key={selected.id} className="workflow-detail ticket-inspector" aria-label={selected.title}>
+            <header className="ticket-inspector-header">
+              <div className="ticket-inspector-heading">
+                {selectedIssue && <p className="ticket-inspector-context"><Icon name="stack" size={14} />{selectedIssue.title}</p>}
+                <h2>{selected.title}</h2>
+                <div className="ticket-inspector-meta">
+                  <span className="ticket-inspector-status" data-tone={inspectorState.tone}>
+                    <Icon name={inspectorState.icon} size={14} />{inspectorState.label}
+                  </span>
+                  {!!selected.reviewVersion && <span className="ticket-inspector-round">
+                    {language === "zh" ? `第 ${selected.reviewVersion} 轮验收` : `Review round ${selected.reviewVersion}`}
+                  </span>}
+                </div>
+              </div>
+              <IconButton className="ticket-inspector-close" icon="x" filled={false} size="md"
+                aria-label={language === "zh" ? "关闭 Ticket 详情" : "Close ticket detail"} onClick={() => setSelectedId(null)} />
+            </header>
+            <div className="ticket-inspector-body">
+              {gate && ticketContext(selected, "binding")}
+              {selectedBlocked.length > 0 && <section className="ticket-inspector-section ticket-inspector-gate">
+                <h3>{copy.pending}</h3>
+                <ul>{selectedBlocked.map(id => <li key={id}>{nameFor(id)}</li>)}</ul>
+              </section>}
+              <TicketReviewEvidence ticket={selected} spec={selectedBaseline} onOpen={openArtifact} />
+              {selected.status === "todo" ? <form className="workflow-card-form ticket-inspector-section"
+                onSubmit={event => { event.preventDefault(); saveCriteria(selected); }}>
+                <label htmlFor="workflow-inspector-criteria">{copy.acceptance}</label>
+                <textarea id="workflow-inspector-criteria" rows={3} placeholder={copy.criterionMissing} value={criteria}
+                  onChange={event => setCriteria(event.currentTarget.value)} />
+                {(snapshot?.tickets.length ?? 0) > 1 && <details className="ticket-inspector-disclosure ticket-inspector-prerequisites">
+                  <summary>{copy.prerequisites} <span>{prerequisites.length}</span></summary>
+                  <fieldset className="workflow-prerequisites" aria-label={copy.prerequisites}>
+                    {snapshot!.tickets.filter(ticket => ticket.id !== selected.id).map(ticket => <label key={ticket.id}>
+                      <input type="checkbox" checked={prerequisites.includes(ticket.id)} onChange={event => {
+                        const checked = event.currentTarget.checked;
+                        setPrerequisites(current => checked ? [...current, ticket.id] : current.filter(id => id !== ticket.id));
+                      }} />
+                      <span>{ticket.title} <small>{status[ticket.status]}</small></span>
+                    </label>)}
+                  </fieldset>
+                </details>}
+                <div className="workflow-actions"><button type="submit" disabled={busy || (criteria.trim() === selected.acceptance && prerequisites.join() === selected.dependsOn.join())}>{copy.saveCriteria}</button></div>
+              </form> : <section className="ticket-inspector-section">
+                <h3>{copy.acceptance}</h3>
+                <AcceptanceCriteria value={selected.acceptance} empty={language === "zh" ? "尚未填写验收条件" : "No acceptance criteria recorded"} />
+              </section>}
+              {manualInProgress && <section className="ticket-inspector-section">
+                <label htmlFor="workflow-inspector-evidence">{copy.evidence}</label>
+                <textarea id="workflow-inspector-evidence" rows={4} placeholder={copy.reason} value={evidence}
+                  onChange={event => setEvidence(event.currentTarget.value)} />
+              </section>}
+              <TicketDeliveryFiles ticket={selected} onOpen={openArtifact} />
+              {selected.description.trim() && <details className="ticket-inspector-disclosure ticket-inspector-description">
+                <summary>{copy.ticketDescription}</summary><p>{selected.description}</p>
+              </details>}
+              {!gate && ticketContext(selected, "binding")}
+              {ticketContext(selected, "history")}
             </div>
+            {showActions && <footer className="ticket-inspector-footer workflow-actions">
+              {selected.status === "todo" && <button type="button" className="workflow-primary" onClick={() => start(selected)} disabled={busy || !canRun(selected)}><Icon name="play-sm" size={16} />{copy.start}</button>}
+              {manualInProgress && <button type="button" className="workflow-primary" onClick={() => decide(selected, "submit")} disabled={busy || !evidence.trim() || Boolean(gate || checkPending)}>{copy.submit}</button>}
+              {selected.status === "in_review" && <>
+                <button type="button" onClick={() => decide(selected, "return")} disabled={busy}><Icon name="arrow-curved-left" size={15} />{copy.return}</button>
+                <button type="button" className="workflow-primary" onClick={() => decide(selected, "accept")} disabled={busy || Boolean(gate || checkPending)}><Icon name="check-md" size={16} />{copy.accept}</button>
+              </>}
+            </footer>}
           </aside>
         )}
       </div>
@@ -679,8 +723,30 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   );
 }
 
-function WorkflowField({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="workflow-field"><h3>{label}</h3><p>{children}</p></div>;
+function ticketInspectorState(ticket: WorkflowTicket, gate: ReturnType<typeof specGate>, hasBlockers: boolean, needsCheck: boolean, zh: boolean) {
+  if (gate === "pending") return { label: zh ? "待规格批准" : "Spec approval needed", icon: "clock", tone: "warning" };
+  if (gate === "stale") return { label: zh ? "待确认新版规格" : "Spec update to review", icon: "clock", tone: "warning" };
+  if (ticket.status === "in_review" && needsCheck) return { label: zh ? "待补检查" : "Checks needed", icon: "clock", tone: "warning" };
+  if (ticket.status === "in_review") return { label: zh ? "待你验收" : "Your review needed", icon: "clock", tone: "review" };
+  if (ticket.status === "accepted") return { label: zh ? "已验收" : "Accepted", icon: "check-circle", tone: "complete" };
+  if (ticket.status === "in_progress") {
+    if (ticket.skillCheck?.result === "failed" && ticket.skillCheck.specVersion === ticket.specBinding?.version) return { label: zh ? "待修正" : "Fixes needed", icon: "warning-wrap", tone: "warning" };
+    if (ticket.decisions?.at(-1)?.action === "return") return { label: zh ? "已退回开发" : "Returned to development", icon: "arrow-curved-left", tone: "warning" };
+    if (isSkillTicket(ticket)) return { label: zh ? "开发中 · 待检查" : "Awaiting checks", icon: "tasks", tone: "active" };
+    return { label: zh ? "开发中" : "In progress", icon: "tasks", tone: "active" };
+  }
+  if (hasBlockers) return { label: zh ? "等待前置验收" : "Waiting for prerequisites", icon: "clock", tone: "warning" };
+  if (!ticket.acceptance.trim()) return { label: zh ? "待补验收条件" : "Criteria needed", icon: "tasks", tone: "warning" };
+  return { label: zh ? "可开始" : "Ready to start", icon: "play-sm", tone: "neutral" };
+}
+
+function AcceptanceCriteria({ value, empty }: { value: string; empty: string }) {
+  // Newlines and Chinese semicolons commonly separate criteria in the local Markdown tracker.
+  const lines = value.trim().split(/(?:\r?\n|；)+/).map(line => line.trim()).filter(Boolean);
+  if (lines.length < 2) return <p>{lines[0] || empty}</p>;
+  return <ol className="ticket-inspector-criteria-list">{lines.map((line, index) => (
+    <li key={index}>{line.replace(/^[-*]\s+(?:\[[ xX]\]\s+)?/, "")}</li>
+  ))}</ol>;
 }
 
 function DraftFields({ draft, copy, onChange }: { draft: FeatureDraft; copy: typeof labels.zh; onChange: (draft: FeatureDraft) => void }) {

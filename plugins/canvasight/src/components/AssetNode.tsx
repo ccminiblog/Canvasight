@@ -2,13 +2,13 @@ import { memo, useEffect, useState, useSyncExternalStore, type KeyboardEvent, ty
 import * as RadixDropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { ScatterAssetNodeData } from "../../shared/types";
-import { assetExtension, fileIconName, isVideoAsset } from "../lib/assetPresentation";
+import { isVideoAsset } from "../lib/assetPresentation";
 import { getCanvasightAssetBaseUrl, loadCanvasightImageAsset, resolveCanvasightAssetUrl, subscribeCanvasightRuntimeData } from "../lib/canvasightApi";
 import { useI18n } from "../lib/i18n";
-import { formatBytes } from "../lib/utils";
 import { useScatterStore } from "../store/scatterStore";
 import { useCanvasActions } from "../application/CanvasActionsContext";
 import { ActionMenuItem } from "./ui/action-menu-item";
+import { AssetFileSummary } from "./AssetFileSummary";
 import { ConnectButton } from "./ConnectButton";
 import { Icon } from "./ui/icon";
 import { IconButton } from "./ui/icon-button";
@@ -49,8 +49,6 @@ function AssetNodeComponent({ id, data, selected, workflow }: AssetNodeProps): R
   const video = isVideoAsset(displayName, data.asset.mime);
   const presentation = data.asset.kind === "image" ? "image" : video ? "video" : "file";
   const videoSrc = video ? resolveCanvasightAssetUrl(data.asset.fileUrl, assetBaseUrl) : "";
-  const extension = assetExtension(displayName);
-  const fileType = extension ? extension.toUpperCase() : t("asset.file");
   const openFile = (): void => {
     void window.scatter.openFile(data.asset.storedPath);
   };
@@ -126,13 +124,7 @@ function AssetNodeComponent({ id, data, selected, workflow }: AssetNodeProps): R
             <div className="asset-video-selection-layer" aria-hidden="true" />
           </div>
         ) : (
-          <div className="asset-file-summary">
-            <Icon className="asset-file-icon" name={fileIconName(displayName, data.asset.mime)} size={48} />
-            <div className="asset-file-copy">
-              <span className="asset-file-name" title={displayName}>{displayName}</span>
-              <span className="asset-file-meta">{fileType} · {formatBytes(data.asset.size)}</span>
-            </div>
-          </div>
+          <AssetFileSummary name={displayName} mime={data.asset.mime} sizeBytes={data.asset.size} />
         )}
       </div>
       {!workflow && <Handle type="source" position={Position.Right} className="node-handle">

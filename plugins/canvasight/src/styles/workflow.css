@@ -365,3 +365,265 @@
 }
 
 .workflow-local-actor { display: block; overflow-wrap: anywhere; color: var(--color-text-subtle); }
+
+/* Keep the current decision in view while supporting material scrolls inside the inspector. */
+.workflow-detail.ticket-inspector {
+  --inspector-inset: clamp(16px, 1.8vw, 24px);
+  display: flex;
+  flex: 0 0 clamp(340px, 34vw, 432px);
+  flex-direction: column;
+  align-self: stretch;
+  min-width: 0;
+  margin: 68px 12px 12px 0;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border-divider);
+  border-radius: var(--radius-lg);
+  background: var(--color-background-surface);
+  box-shadow: var(--shadow-node);
+}
+
+.workflow-detail.ticket-inspector .ticket-inspector-header {
+  flex: none;
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px var(--inspector-inset) 16px;
+  border-bottom: 1px solid var(--color-border-divider);
+}
+.ticket-inspector-heading { display: grid; gap: 7px; min-width: 0; }
+.project-workflow .ticket-inspector h2 {
+  font-size: var(--text-20);
+  line-height: var(--line-20);
+  font-weight: 650;
+  letter-spacing: -.02em;
+}
+.ticket-inspector-context, .ticket-inspector-round {
+  color: var(--color-text-subtle);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
+}
+.ticket-inspector-context { display: flex; align-items: center; gap: 6px; }
+.project-workflow .ticket-inspector button.ticket-inspector-close {
+  flex: none;
+  width: 32px;
+  min-height: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--color-icon);
+  border-color: transparent;
+  background: transparent;
+}
+.ticket-inspector-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ticket-inspector-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-12);
+  font-weight: 600;
+  line-height: var(--line-12);
+  background: var(--color-background-sunken);
+}
+.ticket-inspector-status[data-tone="review"], .ticket-inspector-status[data-tone="active"] {
+  color: var(--color-text-link, var(--color-primary));
+  background: var(--color-primary-subtle);
+}
+.ticket-inspector-status[data-tone="complete"] { color: var(--color-positive-hover); background: var(--color-positive-subtle); }
+.ticket-inspector-status[data-tone="warning"] { color: var(--color-warning-hover); background: var(--color-warning-subtle); }
+.ticket-inspector-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0 var(--inspector-inset) 16px;
+}
+.ticket-inspector-body > :not(:empty) {
+  padding-block: 16px;
+  border-bottom: 1px solid var(--color-border-divider);
+}
+.ticket-inspector-body > :last-child { border-bottom: 0; }
+.ticket-inspector-body > :empty { display: none; }
+.ticket-inspector-section, .ticket-review-files, .ticket-review-evidence { display: grid; min-width: 0; gap: 10px; }
+.project-workflow .ticket-inspector h3 {
+  color: var(--color-text);
+  font-weight: 640;
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+}
+.ticket-inspector-criteria-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding-inline-start: 1.4em;
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+}
+.ticket-inspector-criteria-list li::marker { color: var(--color-icon); font-size: .85em; }
+.ticket-inspector-body details > summary {
+  cursor: pointer;
+  color: var(--color-text);
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+  font-weight: 580;
+}
+.ticket-inspector-body details[open] > summary { margin-bottom: 10px; }
+.ticket-inspector-gate {
+  color: var(--color-warning-hover);
+  overflow-wrap: anywhere;
+}
+.ticket-review-result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+  font-weight: 600;
+}
+.ticket-review-result[data-tone="positive"] { color: var(--color-positive-hover); }
+.ticket-review-result[data-tone="negative"] { color: var(--color-negative); }
+.ticket-review-result[data-tone="warning"] { color: var(--color-warning-hover); }
+.ticket-review-summary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+}
+.ticket-review-history {
+  margin: 0;
+  padding-inline-start: 1rem;
+  color: var(--color-text-subtle);
+  font-size: var(--text-12);
+}
+.ticket-review-history li + li { margin-block-start: 10px; }
+.ticket-inspector .workflow-spec-section:not(:empty) { gap: 10px; }
+.ticket-inspector .workflow-spec-section > .workflow-spec-diff + .workflow-spec-diff {
+  padding-block-start: 8px;
+  border-top: 1px solid var(--color-border-divider);
+}
+.ticket-inspector-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--color-border-divider);
+  padding: 12px var(--inspector-inset);
+  background: var(--color-background-surface);
+}
+.project-workflow .ticket-inspector-footer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding-inline: 16px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+}
+.project-workflow .ticket-inspector-footer button.workflow-primary { color: var(--color-inverted); }
+@media (max-width: 650px) {
+  /* The sheet owns its rectangle. Canvas tools outside it keep their normal hit targets. */
+  .project-workflow:has(.ticket-inspector) { z-index: auto; }
+  .project-workflow:has(.ticket-inspector) .workflow-main { z-index: 6; }
+  .workflow-detail.ticket-inspector {
+    z-index: 9;
+    inset: auto 8px 70px;
+    width: auto;
+    height: min(72%, 630px);
+    max-height: calc(100% - 140px);
+    margin: 0;
+    border: 1px solid var(--color-border-divider);
+  }
+  .ticket-inspector-footer { padding-block: 8px; }
+  .workflow-detail.ticket-inspector .ticket-inspector-header { padding-block: 12px; }
+}
+
+.ticket-review-evidence .ticket-review-result {
+  display: grid;
+  align-items: stretch;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--color-border-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-background-sunken);
+}
+.ticket-review-evidence .ticket-review-result[data-tone="positive"] {
+  background: color-mix(in srgb, var(--color-positive-subtle) 48%, var(--color-background-surface));
+  border-color: color-mix(in srgb, var(--color-positive) 22%, var(--color-border-divider));
+}
+.ticket-review-evidence .ticket-review-result[data-tone="negative"] {
+  background: color-mix(in srgb, var(--color-negative-subtle) 48%, var(--color-background-surface));
+  border-color: color-mix(in srgb, var(--color-negative) 22%, var(--color-border-divider));
+}
+.ticket-review-result__heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ticket-review-result__heading small { margin-inline-start: auto; font-weight: 500; }
+.ticket-review-facts {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-weight: 400;
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+  color: var(--color-text);
+}
+.ticket-review-files__list { display: grid; gap: 6px; }
+.ticket-review-history__events {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  color: var(--color-text-subtle);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
+}
+
+
+.ticket-review-file-count, .ticket-inspector-prerequisites summary > span {
+  display: inline-block;
+  padding-inline: 6px;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-subtle);
+  background: var(--color-background-sunken);
+  font-size: var(--text-12);
+  line-height: 18px;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+.ticket-inspector .ticket-review-result__heading h3 { color: inherit; }
+.ticket-inspector details.ticket-review-more-files > summary {
+  color: var(--color-text-subtle);
+  font-size: var(--text-12);
+}
+.ticket-inspector .ticket-review-manual { display: grid; gap: 6px; }
+.ticket-review-history__events li > small {
+  display: block;
+  margin-block: 3px;
+  font: inherit;
+}
+.ticket-inspector-body .workflow-prerequisites {
+  max-height: 14rem;
+  overflow: auto;
+}
+.ticket-inspector .workflow-prerequisites label {
+  display: flex;
+  align-items: baseline;
+}
+.ticket-inspector .workflow-prerequisites input[type="checkbox"] {
+  width: auto;
+  flex: none;
+}
+
+/* At these widths the centered canvas tools extend into the inspector's footer. */
+@media (min-width: 651px) and (max-width: 1024px) {
+  .workflow-detail.ticket-inspector { margin-bottom: 70px; }
+}

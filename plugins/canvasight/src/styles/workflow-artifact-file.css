@@ -1,0 +1,60 @@
+.workflow-artifact-anchor {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.workflow-artifact-anchor > .kit-tooltip-wrap {
+  max-width: 100%;
+}
+
+.workflow-artifact-path {
+  display: block;
+  margin-block-start: 3px;
+  font-family: var(--font-family-mono);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
+  overflow-wrap: anywhere;
+}
+
+.project-workflow .workflow-detail button.workflow-artifact-file {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  text-align: start;
+  border-radius: var(--radius-sm);
+}
+
+.workflow-artifact-file .asset-file-summary {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  gap: 10px;
+  padding: 0;
+}
+
+.workflow-artifact-file .asset-file-icon {
+  flex-basis: 28px;
+}
+
+.workflow-artifact-file .asset-file-copy {
+  gap: 2px;
+}
+
+.workflow-artifact-file .asset-file-name {
+  font-size: var(--text-14);
+  line-height: var(--line-14);
+}
+
+.workflow-artifact-reveal {
+  flex: none;
+  color: var(--color-text-subtle);
+}
+
+.workflow-artifact-file:hover .workflow-artifact-reveal,
+.workflow-artifact-file:focus-visible .workflow-artifact-reveal {
+  color: var(--color-primary);
+}

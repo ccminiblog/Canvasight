@@ -68,6 +68,7 @@ for (const [, , icon] of expectedMappings) {
 }
 
 const assetNodeSource = fs.readFileSync(assetNodePath, "utf8");
+const fileSummarySource = fs.readFileSync(path.join(pluginRoot, "src", "components", "AssetFileSummary.tsx"), "utf8");
 const connectButtonSource = fs.readFileSync(connectButtonPath, "utf8");
 const groupNodeSource = fs.readFileSync(groupNodePath, "utf8");
 const scatterEdgeSource = fs.readFileSync(scatterEdgePath, "utf8");
@@ -127,8 +128,9 @@ assert.match(appCssSource, /\.asset-video-stage\s*\{[^}]*position:\s*relative;[^
 assert.match(appCssSource, /\.asset-video-selection-layer\s*\{[^}]*position:\s*absolute;[^}]*top:\s*0;[^}]*right:\s*0;[^}]*bottom:\s*48px;[^}]*left:\s*0;[^}]*z-index:\s*1;[^}]*cursor:\s*pointer;/s, "the transparent selection layer must cover only the picture and leave native bottom controls unobstructed");
 assert.match(appCssSource, /\.asset-node-controls\s*\{[^}]*z-index:\s*3;/s, "More must remain above the video selection layer");
 assert.doesNotMatch(appCssSource, /\.asset-video-toolbar|\.asset-video-playback/, "custom playback toolbar styles must be removed");
-assert.match(assetNodeSource, /className="asset-file-icon"[\s\S]*?className="asset-file-copy"[\s\S]*?className="asset-file-name"[\s\S]*?className="asset-file-meta"/, "file Assets must render a horizontal icon, name, and metadata row");
-assert.match(assetNodeSource, /\{fileType\} · \{formatBytes\(data\.asset\.size\)\}/, "file Assets must show lightweight format and size metadata");
+assert.match(assetNodeSource, /<AssetFileSummary name=\{displayName\} mime=\{data\.asset\.mime\} sizeBytes=\{data\.asset\.size\}/, "file Assets must render the shared file face with their actual attachment size");
+assert.match(fileSummarySource, /className="asset-file-icon"[\s\S]*?className="asset-file-copy"[\s\S]*?className="asset-file-name"[\s\S]*?className="asset-file-meta"/, "file Assets must render a horizontal icon, name, and metadata row");
+assert.match(fileSummarySource, /meta = \[fileType\][\s\S]*?meta\.push\(formatBytes\(sizeBytes\)\)/, "file Assets must show lightweight format and size metadata");
 assert.match(appCssSource, /\.asset-node\s*\{[^}]*width:\s*360px;/s, "all Asset nodes must retain the specified 360px width");
 assert.match(appCssSource, /\.asset-node\.is-file\s*\{[^}]*min-height:\s*112px;[^}]*background:\s*var\(--color-background-surface\);/s, "file Assets must keep the compact 360px single-card surface");
 assert.match(appCssSource, /\.asset-file-summary\s*\{[^}]*display:\s*flex;[^}]*min-height:\s*112px;/s, "file Asset content must retain the compact 112px minimum height");

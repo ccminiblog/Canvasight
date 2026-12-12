@@ -1,6 +1,8 @@
 import { useMemo, type ReactNode } from "react";
 import { MarkdownManager } from "@tiptap/markdown";
 import { useI18n } from "../lib/i18n";
+import { WorkflowArtifactFile } from "./WorkflowArtifactFile";
+export { TicketReviewEvidence, TicketDeliveryFiles } from "./TicketReviewContent";
 import { specGate, type WorkflowChange, type WorkflowLocalActor, type WorkflowSpec, type WorkflowSpecText, type WorkflowTicket } from "../domain/projectWorkflow";
 
 type Action = (change: WorkflowChange) => void;
@@ -23,7 +25,7 @@ export function skillCheckMessage(ticket: WorkflowTicket, zh: boolean) {
     if (ticket.status === "in_review") return zh ? "检查通过 · 待人工验收" : "Checks passed · awaiting human review";
     return zh ? "已退回 · 重新检查" : "Returned · rerun checks";
   }
-  if (ticket.status === "in_progress" && (ticket.skillRun || ticket.skillSource)) return (ticket.skillRun ? ticket.skillRun.skill + " · " : "") + (zh ? "等待检查" : "Awaiting checks");
+  if (ticket.status === "in_progress" && (ticket.skillRun || ticket.skillSource)) return zh ? "等待检查" : "Awaiting checks";
   return "";
 }
 
@@ -109,8 +111,9 @@ export function SpecDetails({ spec, initialVersion, onReference, unsaved, ticket
   </aside>;
 }
 
-export function TicketSpecDetails({ ticket, specs, busy, onAction, onOpen, onOpenSpec }: {
-  ticket: WorkflowTicket; specs: WorkflowSpec[]; busy: boolean; onAction: Action; onOpen: OpenPath; onOpenSpec: (spec: WorkflowSpec, version: number) => void;
+export function TicketSpecDetails({ ticket, specs, busy, onAction, onOpen, onOpenSpec, part }: {
+  ticket: WorkflowTicket; specs: WorkflowSpec[]; busy: boolean; onAction: Action; onOpen: OpenPath;
+  onOpenSpec: (spec: WorkflowSpec, version: number) => void; part?: "binding" | "history";
 }) {
   const zh = useI18n().language === "zh";
   const binding = ticket.specBinding;
@@ -118,58 +121,68 @@ export function TicketSpecDetails({ ticket, specs, busy, onAction, onOpen, onOpe
   const pinned = spec?.revisions.find(revision => revision.version === binding?.version);
   const latest = spec?.revisions.find(revision => revision.version === spec.version);
   const stale = specGate(ticket, spec) === "stale";
-  const check = ticket.skillCheck;
-  return <div className="workflow-spec-section">
-    {binding && <section className="workflow-spec-section">
-      <h3>{zh ? "规格依据" : "Spec baseline"}</h3>
-      <button type="button" disabled={!spec} onClick={() => spec && onOpenSpec(spec, binding.version)}>{pinned?.title ?? spec?.title ?? binding.specId} · v{binding.version}</button>
-      <FileButton path={pinned?.path} onOpen={onOpen} workingCopy />
-      <FileButton path={binding.path} onOpen={onOpen} />
-      {spec && stale && latest && <>
-        <p className="workflow-blocked">{ticketSpecMessage(ticket, spec, zh)}</p>
-        <SpecDiff previous={pinned} next={latest} oldLabel={"v" + binding.version} newLabel={"v" + spec.version} />
-        <button type="button" disabled={busy} onClick={() => onAction({ action: "ack-spec", ticketId: ticket.id,
-          specId: spec.id, baseVersion: binding.version, version: spec.version })}>
-          {zh ? "已核对，采用" : "Acknowledge"} v{spec.version}
+  const events = ticket.skillEvents ?? [];
+  return <>
+    {part !== "history" && (binding || (ticket.status === "todo" && specs.length > 0)) && <section className="workflow-spec-section ticket-review-binding">
+      {binding && <>
+        <h3>{zh ? "规格依据" : "Spec baseline"}</h3>
+        <button type="button" disabled={!spec} onClick={() => spec && onOpenSpec(spec, binding.version)}>
+          {pinned?.title ?? spec?.title ?? binding.specId} · v{binding.version}
         </button>
+        {spec && stale && latest && <>
+          <p className="workflow-blocked">{ticketSpecMessage(ticket, spec, zh)}</p>
+          <SpecDiff previous={pinned} next={latest} oldLabel={"v" + binding.version} newLabel={"v" + spec.version} />
+          <button type="button" disabled={busy} onClick={() => onAction({ action: "ack-spec", ticketId: ticket.id,
+            specId: spec.id, baseVersion: binding.version, version: spec.version })}>
+            {zh ? "已核对，采用" : "Acknowledge"} v{spec.version}
+          </button>
+        </>}
+        {(pinned?.path || binding.path) && <details className="ticket-review-disclosure">
+          <summary>{zh ? "规格与任务文件" : "Spec and ticket files"}</summary>
+          {pinned?.path && <WorkflowArtifactFile path={pinned.path} label={zh ? "当前规格工作文件" : "Current spec working file"} onOpen={onOpen} />}
+          {binding.path && <WorkflowArtifactFile path={binding.path} label={zh ? "任务说明" : "Ticket source"} onOpen={onOpen} />}
+        </details>}
       </>}
+      {!binding && <label>{zh ? "绑定规格" : "Bind a spec"}
+        <select value="" disabled={busy} onChange={event => {
+          const chosen = specs.find(item => item.id === event.target.value);
+          if (chosen) onAction({ action: "bind-spec", ticketId: ticket.id, specId: chosen.id, version: chosen.version });
+        }}><option value="">{zh ? "选择规格…" : "Choose a spec…"}</option>
+          {specs.map(item => <option value={item.id} key={item.id}>{item.draft?.title ?? item.title} · {item.version ? "v" + item.version : (zh ? "草稿" : "Draft")}</option>)}
+        </select>
+      </label>}
     </section>}
-    {!binding && ticket.status === "todo" && specs.length > 0 && <label>{zh ? "绑定规格" : "Bind a spec"}
-      <select value="" disabled={busy} onChange={event => {
-        const chosen = specs.find(item => item.id === event.target.value);
-        if (chosen) onAction({ action: "bind-spec", ticketId: ticket.id, specId: chosen.id, version: chosen.version });
-      }}><option value="">{zh ? "选择规格…" : "Choose a spec…"}</option>
-        {specs.map(item => <option value={item.id} key={item.id}>{item.draft?.title ?? item.title} · {item.version ? "v" + item.version : (zh ? "草稿" : "Draft")}</option>)}
-      </select>
-    </label>}
-    {ticket.skillRun && <section className="workflow-spec-section"><h3>{zh ? "执行" : "Execution"} · {ticket.skillRun.skill}</h3>
-      {ticket.skillRun.summary && <p>{ticket.skillRun.summary}</p>}<FileButton path={ticket.skillRun.path} onOpen={onOpen} /></section>}
-    {check && <section className="workflow-spec-section"><h3>{check.skill} · {check.result === "passed" ? (zh ? "检查通过" : "Passed") : (zh ? "检查失败" : "Failed")}{check.specVersion !== undefined && ' · v' + check.specVersion}</h3>
-      <p>{check.summary}</p><FileButton path={check.path} onOpen={onOpen} /></section>}
-    {Boolean(ticket.decisions?.length) && <details className="workflow-spec-diff">
+    {part !== "binding" && Boolean(ticket.decisions?.length) && <details className="ticket-review-disclosure ticket-review-history">
       <summary>{zh ? "版本确认与验收记录" : "Acknowledgments and reviews"} · {ticket.decisions!.length}</summary>
-      <ol className="workflow-skill-history">{ticket.decisions!.map((decision, index) => (
+      <ol className="ticket-review-history__events">{[...ticket.decisions!].reverse().map((decision, index) => (
         <li key={index}>
           <strong>{decision.action === "ack" ? (zh ? "确认版本" : "Acknowledged") + " · v" + decision.fromVersion + " → v" + decision.toVersion
             : (decision.action === "accept" ? (zh ? "通过验收" : "Accepted") : (zh ? "退回开发" : "Returned"))}</strong>
           {decision.specVersion !== undefined && " · v" + decision.specVersion}
           {decision.reviewVersion !== undefined && " · " + (zh ? "验收轮次 " : "Review ") + decision.reviewVersion}
           <LocalActor actor={decision} />
-          {decision.evidence && <p>{decision.evidence}</p>}
+          {decision.evidence && (decision.reviewVersion !== ticket.reviewVersion || decision.evidence !== ticket.evidence) &&
+            <p>{decision.evidence}</p>}
         </li>
       ))}</ol>
     </details>}
-    {Boolean(ticket.skillEvents?.length) && <details className="workflow-spec-diff">
-      <summary>{zh ? "执行记录" : "Activity"} · {ticket.skillEvents!.length}</summary>
-      <ol className="workflow-skill-history">{ticket.skillEvents!.map(event => (
-        <li key={event.action + ":" + event.runId}>
-          <strong>{event.skill}</strong> · {event.action === "skill-start" ? (zh ? "已启动" : "Started")
-            : event.action === "skill-output" ? (zh ? "已产出" : "Output")
-            : event.result === "passed" ? (zh ? "检查通过" : "Passed") : (zh ? "检查失败" : "Failed")}
-          {event.specVersion !== undefined && " · v" + event.specVersion}
-          {event.summary && <p>{event.summary}</p>}<FileButton path={event.path} onOpen={onOpen} />
-        </li>
-      ))}</ol>
+    {part !== "binding" && (events.length > 0 || ticket.skillRun) && <details className="ticket-review-disclosure ticket-review-history">
+      <summary>{zh ? "执行记录" : "Activity"} · {events.length || 1}</summary>
+      <ol className="ticket-review-history__events">{[...(events.length ? events : [{ ...ticket.skillRun!, action: "skill-start" as const }])].reverse().map(event => {
+        const isCheck = event.action === "skill-check";
+        const latestCheck = isCheck && event.runId === ticket.skillCheck?.runId;
+        const fileInDelivery = event.action === "skill-output";
+        const showFile = event.path && !fileInDelivery && !latestCheck && event.path !== binding?.path;
+        return <li key={event.action + ":" + event.runId}>
+          <strong>{event.action === "skill-start" ? (zh ? "开始开发" : "Started work")
+            : fileInDelivery ? (zh ? "提交文件" : "Delivered file")
+            : event.result === "passed" ? (zh ? "检查通过" : "Checks passed") : (zh ? "检查失败" : "Checks failed")}</strong>
+          <small>{event.skill}{event.specVersion !== undefined && " · v" + event.specVersion}</small>
+          {fileInDelivery && event.path && <span title={event.path}>{event.path.split("/").pop()}</span>}
+          {!latestCheck && event.summary && <p>{event.summary}</p>}
+          {showFile && <WorkflowArtifactFile path={event.path!} onOpen={onOpen} />}
+        </li>;
+      })}</ol>
     </details>}
-  </div>;
+  </>;
 }
