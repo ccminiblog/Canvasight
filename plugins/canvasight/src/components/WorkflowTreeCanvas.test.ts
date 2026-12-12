@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowSnapshot } from "../domain/projectWorkflow";
-import { moveGroupPositions, projectCollapsedWorkflowGroups, projectWorkflowGraph, projectWorkflowGroups } from "./WorkflowTreeCanvas";
+import { taskNodeHeight, taskNodeHorizontalGap, taskNodeWidth } from "../domain/canvasGraph";
+import { moveGroupPositions, projectCollapsedWorkflowGroups, projectWorkflowGraph, projectWorkflowGroupDragPositions, projectWorkflowGroups } from "./WorkflowTreeCanvas";
 
 const snapshot = {
   features: [{ id: "f", title: "项目创建", description: "从组织空间创建项目" }],
@@ -197,5 +198,59 @@ describe("workflow canvas projection", () => {
     const d = graph.nodes.find(node => node.id === "d")!;
     expect(b.position.x).toBe(d.position.x);
     expect(d.position.y).toBeGreaterThan(b.position.y);
+  });
+
+  const branches: WorkflowSnapshot = {
+    ...snapshot,
+    features: [...snapshot.features, { id: "f2", title: "访问权限", description: "" }],
+    issues: [...snapshot.issues,
+      { id: "i2", featureId: "f2", title: "用户管理", description: "" },
+      { id: "elsewhere", featureId: "f", title: "独立分组", description: "" }
+    ],
+    tickets: [...snapshot.tickets,
+      { ...snapshot.tickets[0], id: "d", issueId: "i2", title: "授权" },
+      { ...snapshot.tickets[0], id: "e", issueId: "elsewhere", title: "独立分组成员" },
+      { ...snapshot.tickets[0], id: "external", issueId: "elsewhere", title: "独立分组子项" }
+    ],
+    notes: [{ id: "note", parentId: "a", title: "验收补充说明", description: "" }],
+    assets: [{ id: "brief", parentId: "note", attachment }],
+    groups: [
+      { id: "bundle", title: "项目", description: "", memberIds: ["f", "f2"] },
+      { id: "other", title: "另行安排", description: "", memberIds: ["elsewhere", "e"] }
+    ]
+  };
+
+  it("moves closed branches, preserves saved coordinates, and respects another group's ownership", () => {
+    const options = { projectName: "TraceBranch", snapshot: branches, expanded: new Set<string>() };
+    const graph = projectWorkflowGraph(options);
+    const [group] = projectWorkflowGroups(branches, graph.nodes, graph.edges, new Map());
+    const column = taskNodeWidth + taskNodeHorizontalGap;
+    const saved = { f: { x: 770, y: 60 }, f2: { x: 770, y: 336 }, b: { x: 1980, y: 240 } };
+    const positions = projectWorkflowGroupDragPositions(options, branches.groups![0], graph, group.data.frameMemberIds, saved);
+    expect(Object.keys(positions).sort()).toEqual(["a", "b", "brief", "c", "d", "f", "f2", "i", "i2", "note"]);
+    expect(positions.b).toEqual(saved.b);
+    expect(positions.f).toEqual(saved.f);
+    expect(positions.i.x - positions.f.x).toBe(column);
+    expect(positions.i2.x - positions.f2.x).toBe(column);
+    expect(positions.a.x - positions.i.x).toBe(column);
+    expect(positions.d.x - positions.i2.x).toBe(column);
+    expect(positions.brief.x - positions.note.x).toBe(column);
+    const lane = [positions.a, positions.b, positions.c, positions.d].sort((left, right) => left.y - right.y);
+    expect(lane.slice(1).every((point, index) => point.y - lane[index].y >= taskNodeHeight)).toBe(true);
+    const moved = moveGroupPositions(positions, { x: 0, y: 0 }, { x: 250, y: 46 });
+    expect(moved.i).toEqual({ x: positions.i.x + 250, y: positions.i.y + 46 });
+    expect(moved.brief).toEqual({ x: positions.brief.x + 250, y: positions.brief.y + 46 });
+  });
+
+  it("moves the hidden branches of a folded summary without pulling in exposed ungrouped cards", () => {
+    const options = { projectName: "TraceBranch", snapshot: branches, expanded: new Set(["f"]) };
+    const graph = projectWorkflowGraph(options);
+    const [group] = projectWorkflowGroups(branches, graph.nodes, graph.edges, new Map(), new Set(["bundle"]));
+    const moved = projectWorkflowGroupDragPositions(options, branches.groups![0], graph, group.data.frameMemberIds, {});
+    expect(Object.keys(moved).sort()).toEqual(["d", "f", "f2", "i2"]);
+    const [expandedGroup] = projectWorkflowGroups(branches, graph.nodes, graph.edges, new Map());
+    const expandedPositions = projectWorkflowGroupDragPositions(options, branches.groups![0], graph, expandedGroup.data.frameMemberIds, {});
+    expect(expandedPositions.i).toEqual(graph.nodes.find(node => node.id === "i")?.position);
+    expect(Object.keys(expandedPositions).sort()).toEqual(["a", "b", "brief", "c", "d", "f", "f2", "i", "i2", "note"]);
   });
 });

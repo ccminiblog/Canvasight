@@ -4,8 +4,8 @@ import { ReactFlowProvider, type Edge, type Node, type NodeChange, type NodeProp
 import type { ConnectedNodeMenuAnchor, ConnectedNodeMenuRequest, CanvasActions } from "../application/CanvasActionsContext";
 import { CanvasActionsProvider, useCanvasActions } from "../application/CanvasActionsContext";
 import type { Attachment, ScatterAssetNodeData, ScatterGroupNodeData, ScatterNode, ScatterTaskNodeData } from "../../shared/types";
-import { assetNodeWidth, flowEdges, groupHeaderHeight, groupMinHeight, groupMinWidth, groupPadding, taskNodeHeight, taskNodeHorizontalGap, taskNodeWidth } from "../domain/canvasGraph";
-import { ticketProgress, type WorkflowCardKind, type WorkflowChange, type WorkflowSnapshot, type WorkflowTicket } from "../domain/projectWorkflow";
+import { assetNodeHeight, assetNodeWidth, flowEdges, groupHeaderHeight, groupMinHeight, groupMinWidth, groupPadding, taskNodeHeight, taskNodeHorizontalGap, taskNodeWidth } from "../domain/canvasGraph";
+import { ticketProgress, type WorkflowCardKind, type WorkflowChange, type WorkflowGroup, type WorkflowSnapshot, type WorkflowTicket } from "../domain/projectWorkflow";
 import { useI18n } from "../lib/i18n";
 import { CanvasFlowSurface } from "./CanvasFlowSurface";
 import { ConnectedNodeMenu, type ConnectedNodeMenuOption } from "./ConnectedNodeMenu";
@@ -186,6 +186,13 @@ export function projectWorkflowGraph({ projectName, snapshot, expanded, heights,
   progress.complete = features.length > 0 && features.every(feature => feature.progress?.complete);
   const root: Branch = { id: projectNodeId, kind: "project", title: snapshot.project?.title ?? projectName, body: snapshot.project?.description ?? "",
     progress, children: [...features, ...supplementalCards(projectNodeId)] };
+  const lineage = new Map<string, string[]>();
+  function indexLineage(branch: Branch) {
+    if (!branch.children.length) return;
+    lineage.set(branch.id, branch.children.map(child => child.id));
+    for (const child of branch.children) indexLineage(child);
+  }
+  indexLineage(root);
   const accepted = new Set(snapshot.tickets.filter(ticket => ticket.status === "accepted").map(ticket => ticket.id));
   const ticketTitles = new Map(snapshot.tickets.map(ticket => [ticket.id, ticket.title]));
   const spanById = new Map<string, number>();
@@ -250,17 +257,29 @@ export function projectWorkflowGraph({ projectName, snapshot, expanded, heights,
   }
   measure(root);
   place(root, 0, 0);
-  return { nodes, edges, revealed };
+  return { nodes, edges, revealed, lineage };
 }
 
 const memberWidth = (node: TreeMemberNode) => node.type === "workflowAsset" ? assetNodeWidth : taskNodeWidth;
+const workflowGroupOwners = (groups: readonly WorkflowGroup[]) => new Map(groups.flatMap(group => group.memberIds.map(id => [id, group.id] as const)));
+
+function extendGroupBranch(groupId: string, ids: Set<string>, childrenById: ReadonlyMap<string, string[]>, owners: ReadonlyMap<string, string>,
+  includeChild: (id: string) => boolean) {
+  // The set iterator also visits descendants added during the traversal.
+  for (const id of ids) {
+    for (const childId of childrenById.get(id) ?? []) {
+      const owner = owners.get(childId);
+      if ((!owner || owner === groupId) && includeChild(childId)) ids.add(childId);
+    }
+  }
+}
 
 export function projectWorkflowGroups(snapshot: WorkflowSnapshot, nodes: TreeMemberNode[], edges: Edge[], heights: ReadonlyMap<string, number>, collapsedIds: ReadonlySet<string> = new Set()): TreeGroupNode[] {
   const groups = snapshot.groups ?? [];
   if (!groups.length) return [];
   const byId = new Map(nodes.map(node => [node.id, node]));
   const assetIds = new Set((snapshot.assets ?? []).map(asset => asset.id));
-  const ownerById = new Map(groups.flatMap(group => group.memberIds.map(id => [id, group.id] as const)));
+  const ownerById = workflowGroupOwners(groups);
   const childrenById = new Map<string, string[]>();
   for (const { source, target } of edges) {
     const children = childrenById.get(source);
@@ -270,15 +289,7 @@ export function projectWorkflowGroups(snapshot: WorkflowSnapshot, nodes: TreeMem
   return groups.flatMap(group => {
     const collapsed = collapsedIds.has(group.id);
     const frameIds = new Set(group.memberIds.filter(id => byId.has(id)));
-    if (!collapsed) {
-      // Walk the visible branches from each member, including children added to the set.
-      for (const id of frameIds) {
-        for (const childId of childrenById.get(id) ?? []) {
-          const owner = ownerById.get(childId);
-          if (!owner || owner === group.id) frameIds.add(childId);
-        }
-      }
-    }
+    if (!collapsed) extendGroupBranch(group.id, frameIds, childrenById, ownerById, () => true);
     const members = [...frameIds].flatMap(id => byId.get(id) ?? []);
     if (!members.length) return [];
     const left = Math.min(...members.map(node => node.position.x)) - groupPadding;
@@ -317,15 +328,54 @@ export function moveGroupPositions(previous: Record<string, XYPosition>, origin:
   return Object.fromEntries(Object.entries(previous).map(([id, point]) => [id, { x: point.x + offsetX, y: point.y + offsetY }]));
 }
 
-function newCardPosition(node: TreeMemberNode, parent: TreeMemberNode, nodes: TreeMemberNode[], heights: ReadonlyMap<string, number>): XYPosition {
-  const height = heights.get(node.id) ?? taskNodeHeight;
-  const { y } = parent.position;
-  const x = parent.position.x + columnStride;
+function unoccupiedCardPosition(node: TreeMemberNode, { x, y }: XYPosition, nodes: TreeMemberNode[], heights: ReadonlyMap<string, number>): XYPosition {
+  const heightOf = (card: TreeMemberNode) => heights.get(card.id) ?? (card.type === "workflowAsset" ? assetNodeHeight : taskNodeHeight);
+  const height = heightOf(node);
   const occupied = nodes.filter(other => other.id !== node.id && Math.abs(other.position.x - x) < taskNodeWidth + rowGap)
-    .map(other => ({ top: other.position.y - height - rowGap, bottom: other.position.y + (heights.get(other.id) ?? taskNodeHeight) + rowGap }));
+    .map(other => ({ top: other.position.y - height - rowGap, bottom: other.position.y + heightOf(other) + rowGap }));
   const candidates = [y, ...occupied.flatMap(({ top, bottom }) => [top, bottom])];
   candidates.sort((a, b) => Math.abs(a - y) - Math.abs(b - y));
   return { x, y: candidates.find(position => occupied.every(({ top, bottom }) => position <= top || position >= bottom)) ?? node.position.y };
+}
+
+function newCardPosition(node: TreeMemberNode, parent: TreeMemberNode, nodes: TreeMemberNode[], heights: ReadonlyMap<string, number>): XYPosition {
+  return unoccupiedCardPosition(node, { x: parent.position.x + columnStride, y: parent.position.y }, nodes, heights);
+}
+
+export function projectWorkflowGroupDragPositions(options: GraphOptions, group: WorkflowGroup, graph: ReturnType<typeof projectWorkflowGraph>,
+  frameMemberIds: readonly string[], moved: Readonly<Record<string, XYPosition>>) {
+  const visible = new Map(graph.nodes.map(node => [node.id, node.position]));
+  const positions = new Map([...visible, ...Object.entries(moved)]);
+  const members = new Set([...group.memberIds, ...frameMemberIds]);
+  // A collapsed summary exposes ungrouped cards outside its frame. Their branches stay in place.
+  extendGroupBranch(group.id, members, graph.lineage, workflowGroupOwners(options.snapshot.groups ?? []), id => !visible.has(id));
+  const missing = new Set([...members].filter(id => !positions.has(id)));
+
+  if (missing.size) {
+    const joint = projectWorkflowGraph({ ...options, revealCardIds: [...missing] });
+    const layout = new Map(joint.nodes.map(node => [node.id, node.position]));
+    const parents = new Map(joint.edges.map(edge => [edge.target, edge.source]));
+    const occupied = joint.nodes.filter(node => !missing.has(node.id)).map(node => ({ ...node, position: positions.get(node.id) ?? node.position }));
+    const heights = options.heights ?? new Map<string, number>();
+    for (const node of joint.nodes) {
+      if (!missing.has(node.id)) continue;
+      const parentId = parents.get(node.id);
+      const anchored = parentId ? positions.get(parentId) : undefined;
+      const original = parentId ? layout.get(parentId) : undefined;
+      const desired = anchored && original ? {
+        x: anchored.x + node.position.x - original.x,
+        y: anchored.y + node.position.y - original.y
+      } : node.position;
+      const position = unoccupiedCardPosition(node, desired, occupied, heights);
+      positions.set(node.id, position);
+      occupied.push({ ...node, position });
+    }
+  }
+
+  return Object.fromEntries([...members].flatMap(id => {
+    const position = positions.get(id);
+    return position ? [[id, position]] : [];
+  }));
 }
 
 function readNodePositions(storageKey: string): Record<string, XYPosition> {
@@ -608,16 +658,8 @@ export function WorkflowTreeCanvas(props: TreeProps) {
       dragOrigin.current = { id: node.id, position: node.position };
       return;
     }
-    const memberIds = [...new Set([...group.memberIds, ...(live.current.groups.get(node.id)?.data.frameMemberIds ?? [])])];
-    const visible = new Map(positionedNodes.map(node => [node.id, node.position]));
-    const missing = memberIds.filter(id => !moved[id] && !visible.has(id));
-    const expandedPositions = missing.length ? new Map(projectWorkflowGraph({
-      projectName: props.projectName, snapshot: props.snapshot, expanded, heights, revealCardIds: missing
-    }).nodes.map(node => [node.id, node.position])) : new Map<string, XYPosition>();
-    const members = Object.fromEntries(memberIds.flatMap(id => {
-      const position = moved[id] ?? visible.get(id) ?? expandedPositions.get(id);
-      return position ? [[id, position]] : [];
-    }));
+    const members = projectWorkflowGroupDragPositions({ projectName: props.projectName, snapshot: props.snapshot, expanded, heights, focusCardId: revealId },
+      group, graph, live.current.groups.get(node.id)?.data.frameMemberIds ?? [], moved);
     const previous = Object.fromEntries(Object.keys(members).map(id => [id, moved[id] ?? null]));
     dragOrigin.current = { id: node.id, position: node.position, group: { members, previous } };
   }
