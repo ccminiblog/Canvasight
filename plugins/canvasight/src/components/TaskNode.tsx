@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from "@xyflow/react";
 import * as RadixDropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -44,7 +44,9 @@ import { Icon } from "./ui/icon";
 import { TooltipAnchor } from "./ui/tooltip";
 import { UploadChip } from "./ui/upload-chip";
 
-type TaskNodeProps = NodeProps<Node<ScatterTaskNodeData, "task">>;
+type TaskNodeProps = NodeProps<Node<ScatterTaskNodeData, "task">> & {
+  workflow?: { kind: string; status?: string; hasParent: boolean; hasChild: boolean; canAdd: boolean; details: ReactNode; controls?: ReactNode };
+};
 type EditableField = "title" | "body";
 type EditorSkillQuery = SkillQueryRange & { from: number; to: number };
 
@@ -92,7 +94,7 @@ function TaskAttachmentChip({ attachment, nodeId, assetBaseUrl }: { attachment: 
   );
 }
 
-function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement {
+function TaskNodeComponent({ id, data, selected, workflow }: TaskNodeProps): ReactElement {
   const actions = useCanvasActions();
   const { t } = useI18n();
   const updateNodeInternals = useUpdateNodeInternals();
@@ -123,10 +125,10 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
   const runMode = data.runMode || "flow";
   const hasBody = bodyDraft.trim().length > 0;
   const hasRunnableInput = hasBody || data.attachments.length > 0;
-  const hasParent = useScatterStore((state) =>
+  const hasParent = useScatterStore((state) => workflow?.hasParent ??
     state.edges.some((edge) => edge.target === id && state.nodes.some((node) => node.id === edge.source))
   );
-  const hasChild = useScatterStore((state) =>
+  const hasChild = useScatterStore((state) => workflow?.hasChild ??
     state.edges.some((edge) => edge.source === id && state.nodes.some((node) => node.id === edge.target))
   );
   const skillPickerId = `skill-picker-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
@@ -318,7 +320,7 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
               syncSkillQuery(currentEditor);
               if (pendingFinishAfterCompositionRef.current && !currentEditor.isFocused) {
                 pendingFinishAfterCompositionRef.current = false;
-                actions.commitNodeEdit();
+                actions.commitNodeEdit(id);
                 setEditingField(null);
               }
             }, 0);
@@ -424,10 +426,10 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
       if (field && editingField !== field) return;
       pendingFinishAfterCompositionRef.current = false;
       flushDraftToStore(field ?? editingField ?? undefined);
-      actions.commitNodeEdit();
+      actions.commitNodeEdit(id);
       setEditingField(null);
     },
-    [editingField, flushDraftToStore]
+    [editingField, flushDraftToStore, id]
   );
 
   useEffect(() => {
@@ -461,19 +463,19 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
   }, [bodyEditor, editingField]);
 
   const handleEditablePointerDown = useCallback((event: React.PointerEvent<HTMLElement>) => {
-    pointerStartedSelectedRef.current = selected;
-    if (event.button === 0 && event.currentTarget === bodyRef.current && selected) {
+    pointerStartedSelectedRef.current = selected || Boolean(workflow);
+    if (event.button === 0 && event.currentTarget === bodyRef.current && pointerStartedSelectedRef.current) {
       bodyPointerPositionRef.current = { left: event.clientX, top: event.clientY };
     }
-  }, [selected]);
+  }, [selected, workflow]);
 
   const startEditing = useCallback(
     (field: EditableField) => {
       if (!pointerStartedSelectedRef.current) return;
-      actions.beginNodeEdit();
+      actions.beginNodeEdit(id);
       setEditingField(field);
     },
-    []
+    [id]
   );
 
   const handleEditableFocus = useCallback((event: React.FocusEvent<HTMLElement>, field: EditableField) => {
@@ -528,9 +530,10 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
   const handleEditableKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
     if (isComposingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
+      if (workflow) event.stopPropagation();
       event.currentTarget.blur();
     }
-  }, []);
+  }, [workflow]);
 
   const handleTitleChange = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -620,10 +623,12 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
     <div
       ref={rootRef}
       className={`task-node ${selected ? "is-selected" : ""}`}
+      data-workflow-kind={workflow?.kind}
+      data-workflow-status={workflow?.status}
       onMouseEnter={() => actions.setNodeHover(id, true)}
       onMouseLeave={() => actions.setNodeHover(id, false)}
     >
-      <Handle
+      {(!workflow || hasParent) && <Handle
         type="target"
         position={Position.Left}
         className="node-handle"
@@ -635,7 +640,7 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
         {!hasParent ? (
           <ConnectButton nodeId={id} side="left" />
         ) : null}
-      </Handle>
+      </Handle>}
       <div className="task-node-header">
         <input
           ref={titleRef}
@@ -655,7 +660,7 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
           onCompositionEnd={handleCompositionEnd}
           onChange={handleTitleChange}
         />
-        <TooltipAnchor className="nodrag" label={hasRunnableInput ? t("task.run") : t("task.runEmpty")} shortcut={shortcuts.runCurrentTask}>
+        {workflow ? workflow.controls : <><TooltipAnchor className="nodrag" label={hasRunnableInput ? t("task.run") : t("task.runEmpty")} shortcut={shortcuts.runCurrentTask}>
           <IconButton
             className="nodrag"
             filled={false}
@@ -703,7 +708,7 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
               </RadixDropdownMenu.Content>
             </RadixDropdownMenu.Portal>
           </RadixDropdownMenu.Root>
-        </TooltipAnchor>
+        </TooltipAnchor></>}
       </div>
 
       <div className="task-node-card">
@@ -790,10 +795,11 @@ function TaskNodeComponent({ id, data, selected }: TaskNodeProps): ReactElement 
         ) : null}
 
       </div>
-      <Handle type="source" position={Position.Right} className="node-handle">
+      {workflow?.details}
+      {(!workflow || workflow.canAdd) && <Handle type="source" position={Position.Right} className="node-handle">
         {hasChild ? <span className="node-edge-cap" aria-hidden="true" /> : null}
         <ConnectButton nodeId={id} side="right" />
-      </Handle>
+      </Handle>}
     </div>
   );
 }

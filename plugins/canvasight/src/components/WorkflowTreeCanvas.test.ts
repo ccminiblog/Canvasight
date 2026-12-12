@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { WorkflowSnapshot } from "../domain/projectWorkflow";
 import { projectWorkflowGraph } from "./WorkflowTreeCanvas";
 
@@ -12,19 +12,18 @@ const snapshot = {
   ]
 } satisfies WorkflowSnapshot;
 
-const build = (items = snapshot, onAdd = vi.fn()) => projectWorkflowGraph({
+const build = (expanded = new Set(["f", "i"])) => projectWorkflowGraph({
   projectName: "TraceBranch",
-  snapshot: items,
-  onAdd,
-  onSelect: vi.fn()
+  snapshot,
+  expanded
 });
 
 describe("workflow canvas projection", () => {
   it("preserves stable card identities and real hierarchy edges in horizontal layers", () => {
     const { nodes, edges } = build();
     expect(nodes.map((node) => [node.id, node.type])).toEqual([
-      ["workflow-project-root", "workflowProject"], ["f", "workflowFeature"], ["i", "workflowIssue"],
-      ["a", "workflowTicket"], ["b", "workflowTicket"], ["c", "workflowTicket"]
+      ["workflow-project-root", "workflowCard"], ["f", "workflowCard"], ["i", "workflowCard"],
+      ["a", "workflowCard"], ["b", "workflowCard"], ["c", "workflowCard"]
     ]);
     expect(edges.map(({ source, target }) => [source, target])).toEqual([
       ["workflow-project-root", "f"], ["f", "i"], ["i", "a"], ["i", "b"], ["i", "c"]
@@ -39,21 +38,20 @@ describe("workflow canvas projection", () => {
     expect(current.find((node) => node.id === "c")?.data).toMatchObject({ blockerTitles: ["创建表单"] });
     expect(current.find((node) => node.id === "f")?.data).toMatchObject({ progress: { total: 3, accepted: 1, complete: false } });
     const revised: WorkflowSnapshot = { ...snapshot, tickets: snapshot.tickets.map((ticket) => ticket.id === "b" ? { ...ticket, status: "accepted" } : ticket) };
-    const next = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: revised, onAdd: vi.fn(), onSelect: vi.fn() });
+    const next = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: revised, expanded: new Set(["f", "i"]) });
     expect(next.nodes.find((node) => node.id === "c")?.data).toMatchObject({ blockerTitles: [] });
   });
 
-  it("binds each add action to the only child kind allowed under its parent", () => {
-    const onAdd = vi.fn();
-    for (const node of build(snapshot, onAdd).nodes) {
-      if (node.data.kind !== "ticket") node.data.add();
-    }
-    expect(onAdd.mock.calls).toEqual([["feature"], ["issue", "f"], ["ticket", "i"]]);
+  it("opens only through features, then reveals or collapses each level", () => {
+    expect(build(new Set()).nodes.map(node => node.id)).toEqual(["workflow-project-root", "f"]);
+    expect(build(new Set(["f"])).nodes.map(node => node.id)).toEqual(["workflow-project-root", "f", "i"]);
+    expect(build(new Set(["i"])).nodes.map(node => node.id)).toEqual(["workflow-project-root", "f"]);
+    expect(build().nodes.find(node => node.id === "i")?.data.childCount).toBe(3);
   });
 
   it("keeps a parent open when a newly added branch has no tickets", () => {
     const allAccepted = snapshot.tickets.map((ticket) => ({ ...ticket, status: "accepted" as const }));
-    const { nodes } = projectWorkflowGraph({ projectName: "TraceBranch", onAdd: vi.fn(), onSelect: vi.fn(), snapshot: {
+    const { nodes } = projectWorkflowGraph({ projectName: "TraceBranch", expanded: new Set(["f", "i"]), snapshot: {
       ...snapshot, tickets: allAccepted,
       issues: [...snapshot.issues, { id: "empty", featureId: "f", title: "新事项", description: "还没拆 Ticket" }]
     } });
@@ -61,5 +59,14 @@ describe("workflow canvas projection", () => {
     for (const id of ["workflow-project-root", "f"]) {
       expect(nodes.find((node) => node.id === id)?.data).toMatchObject({ progress: { accepted: 3, total: 3, complete: false } });
     }
+  });
+
+  it("puts a note beneath its own parent without changing ticket totals", () => {
+    const { nodes, edges } = projectWorkflowGraph({ projectName: "TraceBranch", expanded: new Set(["f", "i", "c"]), snapshot: {
+      ...snapshot, notes: [{ id: "n", parentId: "c", title: "诊断日志", description: "核对输入" }]
+    } });
+    expect(edges.find(edge => edge.target === "n")).toMatchObject({ source: "c", type: "scatter" });
+    expect(nodes.find(node => node.id === "n")?.data).toMatchObject({ kind: "note", body: "核对输入" });
+    expect(nodes.find(node => node.id === "f")?.data).toMatchObject({ progress: { total: 3 } });
   });
 });

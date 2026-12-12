@@ -162,7 +162,7 @@ test("feature review, project isolation, and guarded serial/parallel Ticket star
     const first = await h.openSession();
     const second = await h.openSession("workflow-second-thread");
     const original = await h.request(first.workflow);
-    assert.deepEqual(original, { features: [], issues: [], tickets: [], revision: 0 });
+    assert.deepEqual(original, { features: [], issues: [], tickets: [], notes: [], revision: 0 });
     const originalGraph = first.document;
 
     const staged = await h.stageThroughMcp(feature);
@@ -330,6 +330,161 @@ test("create workflow tree cards from their parents and retain the Ticket launch
     await h.startDaemon();
     const reopened = await h.openSession();
     assert.deepEqual(await h.request(reopened.workflow, addDependent), final);
+  } finally {
+    await h.stopDaemon();
+    await fsp.rm(h.root, { recursive: true, force: true });
+  }
+});
+
+test("edit workflow card text in place without losing sibling edits or Ticket state", { timeout: 30_000 }, async () => {
+  const h = await harness();
+  try {
+    await h.startDaemon();
+    const first = await h.openSession();
+    const second = await h.openSession("workflow-other-editor");
+    const created = await h.request(first.workflow, { action: "commit", requestId: "editable-cards", feature });
+    const [featureCard] = created.features;
+    const [issueCard] = created.issues;
+    const [prerequisite, form, integration] = created.tickets;
+    const edit = (kind, cardId, base, changes) => ({ action: "edit-card", kind, cardId, base, changes });
+
+    const renameFeature = edit("feature", featureCard.id, { title: featureCard.title }, { title: "  项目创建流程  " });
+    const renamed = await h.request(first.workflow, renameFeature);
+    assert.equal(renamed.features[0].title, "项目创建流程");
+    assert.deepEqual(await h.request(second.workflow, renameFeature), renamed);
+
+    const markup = "# 接口\n\n**验收**和 `ID`\n\n- 启动成功\n";
+    await Promise.all([
+      h.request(first.workflow, edit("issue", issueCard.id, { title: issueCard.title }, { title: "接口与服务" })),
+      h.request(second.workflow, edit("issue", issueCard.id, { description: issueCard.description }, { description: markup }))
+    ]);
+    const concurrent = await h.request(first.workflow);
+    assert.deepEqual(concurrent.issues[0], { ...issueCard, title: "接口与服务", description: markup });
+
+    const staleEdit = edit("issue", issueCard.id, { title: issueCard.title, description: markup }, {
+      title: "过期标题", description: "此字段也不能改"
+    });
+    const stale = await h.request(second.workflow, staleEdit, 409);
+    assert.equal(stale.code, "workflow_card_changed");
+    assert.deepEqual(stale.details.fields, ["title"]);
+    assert.deepEqual(await h.request(first.workflow), concurrent);
+
+    const invalid = [
+      edit("issue", issueCard.id, { title: "接口与服务" }, { title: " " }),
+      edit("issue", issueCard.id, { description: markup }, { description: 42 }),
+      edit("issue", issueCard.id, {}, { description: "" }),
+      edit("ticket", integration.id, { status: "todo" }, { status: "accepted" }),
+      edit("ticket", integration.id, { description: integration.description, dependsOn: integration.dependsOn }, { description: "" }),
+      edit("feature", featureCard.id, {}, {})
+    ];
+    for (const input of invalid) {
+      assert.equal((await h.request(first.workflow, input, 400)).code, "invalid_workflow_input");
+    }
+    assert.equal((await h.request(first.workflow, edit("ticket", issueCard.id, { description: markup }, { description: "" }), 404)).code, "workflow_card_not_found");
+    const otherProject = await h.request("/api/sessions", { projectPath: h.otherProjectPath, threadId: "workflow-foreign-editor" });
+    const foreignRoute = `/api/sessions/${otherProject.session.sessionId}/workflow`;
+    assert.equal((await h.request(foreignRoute, renameFeature, 404)).code, "workflow_card_not_found");
+    assert.deepEqual(await h.request(first.workflow), concurrent);
+
+    const cleared = await h.request(first.workflow, edit("issue", issueCard.id, { description: markup }, { description: "" }));
+    assert.equal(cleared.issues[0].description, "");
+    await h.request(first.run, { workflowTicketId: prerequisite.id });
+    const submitted = await h.request(first.workflow, { action: "submit", ticketId: prerequisite.id, evidence: "API tests passed" });
+    const editedPrerequisite = await h.request(second.workflow, edit("ticket", prerequisite.id, {
+      title: prerequisite.title, description: prerequisite.description
+    }, { title: "已测试的项目接口", description: markup }));
+    assert.deepEqual(editedPrerequisite.tickets[0], { ...submitted.tickets[0], title: "已测试的项目接口", description: markup });
+    assert.deepEqual(editedPrerequisite.tickets[2], integration);
+    assert.deepEqual((await h.request(first.run, { workflowTicketId: integration.id }, 409)).details.blockers, [
+      { id: prerequisite.id, title: "已测试的项目接口" }, { id: form.id, title: form.title }
+    ]);
+
+    await h.stopDaemon();
+    await h.startDaemon();
+    const reopened = await h.openSession();
+    assert.deepEqual(await h.request(reopened.workflow), editedPrerequisite);
+  } finally {
+    await h.stopDaemon();
+    await fsp.rm(h.root, { recursive: true, force: true });
+  }
+});
+
+test("persist project root text as a workflow override", { timeout: 30_000 }, async () => {
+  const h = await harness();
+  try {
+    await h.startDaemon();
+    const first = await h.openSession();
+    const second = await h.openSession("workflow-second-root-editor");
+    const created = await h.request(first.workflow, { action: "commit", requestId: "editable-root", feature });
+    assert.equal(created.project, undefined);
+    const rootEdit = (base, changes) => ({ action: "edit-card", kind: "project", cardId: "workflow-project-root", base, changes });
+    const invalidId = { ...rootEdit({ title: "project" }, { title: "重命名" }), cardId: created.features[0].id };
+    assert.equal((await h.request(first.workflow, invalidId, 404)).code, "workflow_card_not_found");
+    assert.equal((await h.request(first.workflow, rootEdit({ description: "stale" }, { description: "Root text" }), 409)).code, "workflow_card_changed");
+
+    const rename = rootEdit({ title: "project" }, { title: "  项目展板  " });
+    const renamed = await h.request(first.workflow, rename);
+    assert.deepEqual(renamed.project, { title: "项目展板" });
+    assert.deepEqual(await h.request(second.workflow, rename), renamed);
+    assert.equal((await h.request(second.workflow, rootEdit({ title: "project" }, { title: "过期名称" }), 409)).code, "workflow_card_changed");
+
+    const body = "## 团队目标\n\n- 先验收，再启动\n";
+    const edited = await h.request(second.workflow, rootEdit({ description: "" }, { description: body }));
+    assert.deepEqual(edited.project, { title: "项目展板", description: body });
+    assert.deepEqual(edited.features, created.features);
+    assert.deepEqual(edited.issues, created.issues);
+    assert.deepEqual(edited.tickets, created.tickets);
+
+    await h.stopDaemon();
+    await h.startDaemon();
+    const reopened = await h.openSession();
+    assert.deepEqual(await h.request(reopened.workflow), edited);
+  } finally {
+    await h.stopDaemon();
+    await fsp.rm(h.root, { recursive: true, force: true });
+  }
+});
+
+test("attach editable Notes to workflow cards without adding executable Tickets", { timeout: 30_000 }, async () => {
+  const h = await harness();
+  try {
+    await h.startDaemon();
+    const first = await h.openSession();
+    const created = await h.request(first.workflow, { action: "commit", requestId: "annotated-workflow", feature });
+    const parentIds = ["workflow-project-root", created.features[0].id, created.issues[0].id, created.tickets[2].id];
+    const addNote = (parentId) => ({
+      action: "add-card", kind: "note", requestId: `note-for-${parentId}`, parentId, ...card("审核备注")
+    });
+    for (const parentId of parentIds) await h.request(first.workflow, addNote(parentId));
+    const combined = await h.request(first.workflow);
+    assert.deepEqual(combined.notes.map(({ parentId }) => parentId), parentIds);
+    assert.ok(combined.notes.every(({ id }) => id.startsWith("workflow-note-")));
+    assert.deepEqual(combined.tickets, created.tickets);
+    assert.deepEqual(await h.request(first.workflow, addNote(parentIds[2])), combined);
+    const [note] = combined.notes;
+    const invalidNotes = [
+      addNote("missing"),
+      addNote(note.id),
+      { ...addNote(parentIds[0]), acceptance: "Cannot accept a note" }
+    ];
+    for (const invalid of invalidNotes) {
+      assert.equal((await h.request(first.workflow, invalid, 400)).code, "invalid_workflow_input");
+    }
+    assert.equal((await h.request(first.workflow, {
+      action: "add-card", kind: "ticket", requestId: "reject-note-dependency", parentId: created.issues[0].id,
+      ...card("Blocked by note"), acceptance: "Verify", dependsOn: [note.id]
+    }, 400)).code, "invalid_workflow_input");
+
+    const edit = {
+      action: "edit-card", kind: "note", cardId: note.id, base: { description: note.description },
+      changes: { description: "**需要复查**\n" }
+    };
+    const updated = await h.request(first.workflow, edit);
+    assert.deepEqual(updated.notes[0], { ...note, description: "**需要复查**\n" });
+    assert.deepEqual(updated.tickets, created.tickets);
+    assert.deepEqual(await h.request(first.workflow, edit), updated);
+    assert.equal((await h.request(first.workflow, { ...edit, changes: { description: "过期正文" } }, 409)).code, "workflow_card_changed");
+    assert.deepEqual(await h.request(first.workflow), updated);
   } finally {
     await h.stopDaemon();
     await fsp.rm(h.root, { recursive: true, force: true });

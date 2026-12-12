@@ -2,257 +2,63 @@
   position: relative;
   width: 100%;
   height: 100%;
-  min-height: 300px;
   overflow: hidden;
-  border-radius: var(--radius-sm);
   background: var(--color-background-canvas);
   user-select: none;
 }
 
-.workflow-tree-canvas .react-flow__nodes .react-flow__node {
-  z-index: 2;
-  cursor: grab;
+.workflow-tree-canvas .react-flow__node-workflowCard { z-index: 2 !important; }
+
+.workflow-native-meta {
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px;
+  color: var(--color-text-subtle);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
 }
 
-.workflow-tree-canvas .react-flow__nodes .react-flow__node.dragging {
-  cursor: grabbing;
-}
-
-.workflow-tree-canvas .workflow-lineage-edge .react-flow__edge-path {
-  stroke: var(--color-border-connecting);
-  stroke-width: 1.5px;
-}
-
-.workflow-tree-node {
-  --workflow-card-accent: var(--color-primary);
-  position: relative;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  padding: 11px 13px;
-  border: 1px solid var(--color-border-divider);
-  background: var(--color-background-surface);
-  color: var(--color-text);
-}
-
-.workflow-tree-node--project {
-  gap: 9px;
-  padding: 13px 14px;
-  border-color: color-mix(in srgb, var(--workflow-card-accent) 55%, var(--color-border-divider));
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-primary-subtle) 66%, var(--color-background-surface));
-  box-shadow: 0 5px 18px color-mix(in srgb, var(--workflow-card-accent) 12%, transparent);
-}
-
-.workflow-tree-node--feature {
-  border-color: color-mix(in srgb, var(--workflow-card-accent) 36%, var(--color-border-divider));
-  border-radius: var(--radius-md);
-}
-
-.workflow-tree-node--issue {
-  --workflow-card-accent: var(--color-text-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--color-background-raised);
-}
-
-.workflow-tree-node--ticket {
-  --workflow-card-accent: var(--color-text-subtle);
-  border-radius: var(--radius-sm);
-}
-
-.workflow-tree-node--ticket.is-current {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px var(--color-primary-subtle);
-}
-
-.workflow-tree-node--ticket[data-workflow-status="blocked"] {
-  border-style: dashed;
-}
-
-.workflow-tree-canvas .workflow-tree-handle {
-  width: 0;
-  height: 0;
-  min-width: 0;
-  min-height: 0;
-  border: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.workflow-tree-node-meta,
-.workflow-tree-node-footer,
-.workflow-tree-node-actions,
-.workflow-tree-node-kind {
+.workflow-native-meta-row,
+.workflow-native-kind {
   display: flex;
   align-items: center;
-  min-width: 0;
-  gap: 6px;
+  gap: 7px;
 }
 
-.workflow-tree-node-meta,
-.workflow-tree-node-footer {
-  justify-content: space-between;
+.workflow-native-kind {
+  flex: 1;
+  color: var(--color-text);
+  font-weight: 600;
 }
 
-.workflow-tree-node-meta { min-height: 20px; }
-.workflow-tree-node-footer { margin-top: auto; }
+.task-node[data-workflow-kind="project"] .workflow-native-kind,
+.task-node[data-workflow-kind="feature"] .workflow-native-kind { color: var(--color-primary); }
+.task-node[data-workflow-status="accepted"] .workflow-native-status { color: var(--color-positive); }
+.task-node[data-workflow-status="blocked"] .workflow-native-status { color: var(--color-warning-hover); }
 
-.workflow-tree-node-kind,
-.workflow-tree-node-count,
-.workflow-tree-node-progress {
-  font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap;
-}
-
-.workflow-tree-node-kind {
-  color: var(--workflow-card-accent);
-  font-weight: 650;
-}
-
-.workflow-tree-node-count,
-.workflow-tree-node-progress { color: var(--color-text-subtle); }
-
-.workflow-tree-node-progress.is-complete {
-  color: var(--color-positive);
-  font-weight: 650;
-}
-
-.workflow-tree-node .workflow-tree-node-title {
+.project-workflow .task-node .workflow-native-criterion {
   margin: 0;
-  overflow: hidden;
-  font-size: 16px;
-  line-height: 21px;
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workflow-tree-node--project .workflow-tree-node-title {
-  font-size: 22px;
-  line-height: 28px;
-}
-
-.workflow-tree-node--issue .workflow-tree-node-title {
-  font-size: 14px;
-  line-height: 18px;
-}
-
-.workflow-tree-node .workflow-tree-node-description,
-.workflow-tree-node .workflow-tree-ticket-detail {
-  display: -webkit-box;
-  margin: 0;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
-  color: var(--color-text-subtle);
-  font-size: 12px;
-  line-height: 16px;
 }
 
-.workflow-tree-node--issue .workflow-tree-node-description {
-  -webkit-line-clamp: 1;
-}
-
-.workflow-tree-node .workflow-tree-ticket-detail {
-  margin-top: auto;
-  padding-top: 7px;
-  border-top: 1px solid var(--color-border-divider);
-}
-
-.workflow-tree-ticket-detail span {
-  color: var(--color-text);
-  font-weight: 650;
-}
-
-.project-workflow .workflow-tree-node .workflow-tree-ticket-title {
-  display: block;
-  width: 100%;
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text);
-  text-align: start;
-}
-
-.project-workflow .workflow-tree-node .workflow-tree-ticket-title:hover {
-  background: transparent;
-  color: var(--color-primary);
-}
-
-.workflow-tree-ticket-state {
-  flex-shrink: 0;
-  padding: 2px 7px;
-  border-radius: var(--radius-full);
-  background: var(--color-background-sunken);
-  color: var(--color-text-subtle);
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.workflow-tree-ticket-state--in_progress {
-  background: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.workflow-tree-ticket-state--in_review,
-.workflow-tree-ticket-state--blocked {
-  background: var(--color-warning-subtle);
-  color: var(--color-warning-hover);
-}
-
-.workflow-tree-ticket-state--accepted {
-  background: var(--color-positive-subtle);
-  color: var(--color-positive);
-}
-
-.workflow-tree-meter {
-  width: 100%;
-  height: 5px;
-  overflow: hidden;
-  border: 0;
-  border-radius: var(--radius-full);
-  background: var(--color-background-sunken);
-  color: var(--workflow-card-accent);
-  accent-color: var(--workflow-card-accent);
-}
-
-.workflow-tree-meter::-webkit-progress-bar { background: var(--color-background-sunken); }
-.workflow-tree-meter::-webkit-progress-value { background: var(--workflow-card-accent); }
-
-.project-workflow .workflow-tree-node .workflow-tree-node-action {
+.workflow-child-count {
   display: inline-flex;
+  min-height: 26px;
+  min-width: 36px;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-height: 26px;
-  padding: 2px 5px;
+  gap: 4px;
+  padding: 2px 6px;
   border: 1px solid var(--color-border-divider);
   border-radius: var(--radius-xs);
   background: var(--color-background-surface);
   color: var(--color-text);
-  font-size: 11px;
-  line-height: 18px;
-  white-space: nowrap;
+  font: inherit;
+  cursor: pointer;
 }
 
-.project-workflow .workflow-tree-node .workflow-tree-node-action:hover {
-  background: var(--color-primary-subtle);
-  border-color: var(--color-primary);
-}
-
-.project-workflow .workflow-tree-node .workflow-tree-add {
-  color: var(--color-primary);
-  font-weight: 650;
-}
+.workflow-child-count:hover { background: var(--color-background-surface-hover); }
+.workflow-child-count:focus-visible { outline: 2px solid var(--color-primary); }
 
 .workflow-tree-canvas-controls {
   position: absolute;
@@ -270,6 +76,4 @@
 .project-workflow .workflow-tree-canvas-controls button {
   min-width: 34px;
   min-height: 32px;
-  padding: 4px 8px;
-  font-size: 12px;
 }

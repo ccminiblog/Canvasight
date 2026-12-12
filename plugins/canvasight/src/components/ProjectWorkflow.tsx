@@ -26,7 +26,7 @@ const labels = {
     ticketDescription: "交付说明", acceptance: "验收条件", evidence: "验收证据", submit: "提交验收",
     accept: "通过验收", return: "退回开发", start: "开始", blocked: "受阻", pending: "前置待验收",
     loading: "正在加载工作流…", closePanel: "关闭侧栏", cancel: "取消", create: "创建卡片",
-    createFeature: "新增功能", createIssue: "新增 Issue", createTicket: "新增 Ticket", parent: "归属",
+    createFeature: "新增功能", createIssue: "新增 Issue", createTicket: "新增 Ticket", createNote: "新增补充说明", parent: "归属",
     prerequisites: "前置 Ticket（可选）",
     emptyColumn: "暂无 Ticket", title: "标题", edit: "编辑", showJson: "编辑 JSON", hideJson: "隐藏 JSON",
     dependency: "前置 Ticket ID 或草稿 key（逗号分隔）", reason: "写下测试命令、结果或交付链接",
@@ -43,7 +43,7 @@ const labels = {
     ticketDescription: "Deliverable", acceptance: "Acceptance criteria", evidence: "Acceptance evidence", submit: "Submit for review",
     accept: "Accept", return: "Return to development", start: "Start", blocked: "Blocked", pending: "Waiting for acceptance",
     loading: "Loading workflow…", closePanel: "Close side panel", cancel: "Cancel", create: "Create card",
-    createFeature: "Add feature", createIssue: "Add issue", createTicket: "Add ticket", parent: "Parent",
+    createFeature: "Add feature", createIssue: "Add issue", createTicket: "Add ticket", createNote: "Add note", parent: "Parent",
     prerequisites: "Prerequisite tickets (optional)",
     emptyColumn: "No tickets", title: "Title", edit: "Edit", showJson: "Edit JSON", hideJson: "Hide JSON",
     dependency: "Prerequisite ticket IDs or draft keys (comma-separated)", reason: "Add a test command, result, or delivery link",
@@ -61,6 +61,8 @@ const statusLabels = {
 const draftExample = '{\n  "title": "",\n  "description": "",\n  "issues": [{\n    "title": "",\n    "description": "",\n    "tickets": [{"key": "A", "title": "", "description": "", "acceptance": "", "dependsOn": []}]\n  }]\n}';
 const draftJson = (feature: FeatureDraft) => JSON.stringify(feature, null, 2);
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+const latestSnapshot = (current: WorkflowSnapshot | null, incoming: WorkflowSnapshot) =>
+  (current?.revision ?? -1) > (incoming.revision ?? -1) ? current : incoming;
 
 interface DraftEditor {
   requestId: string;
@@ -100,13 +102,14 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
   const [showJson, setShowJson] = useState(false);
   const [waitingForDraft, setWaitingForDraft] = useState(0);
   const pending = useRef(false);
+  const inlineSave = useRef<Promise<boolean> | null>(null);
   const loadGeneration = useRef(0);
   const refresh = useCallback(async (silent = false) => {
     const generation = ++loadGeneration.current;
     try {
       const next = await canvasightApi.getWorkflow();
       if (generation !== loadGeneration.current) return;
-      setSnapshot(next);
+      setSnapshot(current => latestSnapshot(current, next));
       if (!silent) setError("");
       if (next.draft?.requestId) {
         const stage = next.draft;
@@ -143,9 +146,9 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
   const selected = snapshot?.tickets.find((ticket) => ticket.id === selectedId);
   const selectedBlocked = selected && snapshot ? pendingDependencies(selected, snapshot.tickets) : [];
   const nameFor = (id: string) => snapshot?.tickets.find((ticket) => ticket.id === id)?.title || id;
-  const parentTitle = newCard?.kind === "feature" ? projectName : newCard?.kind === "issue"
-    ? snapshot?.features.find((feature) => feature.id === newCard.parentId)?.title
-    : snapshot?.issues.find((issue) => issue.id === newCard?.parentId)?.title;
+  const displayName = snapshot?.project?.title ?? projectName;
+  const parentTitle = !newCard?.parentId || newCard.parentId === "workflow-project-root" ? displayName
+    : [...(snapshot?.features ?? []), ...(snapshot?.issues ?? []), ...(snapshot?.tickets ?? [])].find(card => card.id === newCard.parentId)?.title;
 
   function select(ticket: WorkflowTicket) {
     if (pending.current) return;
@@ -210,8 +213,24 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
 
   async function change(change: WorkflowChange) {
     const next = await canvasightApi.changeWorkflow(projectPath, change);
-    setSnapshot(next);
+    setSnapshot(current => latestSnapshot(current, next));
     ++loadGeneration.current;
+  }
+
+  function editCard(command: Extract<WorkflowChange, { action: "edit-card" }>): Promise<void> {
+    const save = (inlineSave.current ?? Promise.resolve()).then(async () => {
+      try {
+        setError("");
+        await change(command);
+        return true;
+      } catch (error) {
+        setError(errorMessage(error));
+        await refresh(true);
+        return false;
+      }
+    });
+    inlineSave.current = save;
+    return save.then(() => { if (inlineSave.current === save) inlineSave.current = null; });
   }
 
   function generate() {
@@ -260,8 +279,13 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
 
   function start(ticket: WorkflowTicket) {
     void transact(async () => {
+      const save = inlineSave.current;
+      if (save && !await save) return;
       const result = await canvasightApi.startWorkflowTicket(projectPath, ticket.id);
-      if (result.workflow) setSnapshot(result.workflow);
+      if (result.workflow) {
+        const next = result.workflow;
+        setSnapshot(current => latestSnapshot(current, next));
+      }
       else await refresh(true);
       setNotice(result.status === "queued" ? copy.queued : copy.success);
     });
@@ -293,13 +317,13 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
   return (
     <section className="project-workflow" aria-label={copy.panel} onKeyDown={(event) => {
       event.stopPropagation();
-      if (event.key === "Escape" && !busy) {
+      if (event.key === "Escape" && !busy && !event.defaultPrevented && !event.nativeEvent.isComposing) {
         if (newCard || selected || composeOpen) closeInspector();
         else onClose();
       }
     }}>
       <header className="workflow-header">
-        <div><h1>{projectName}</h1><span>{copy.panel}</span></div>
+        <div><h1>{displayName}</h1><span>{copy.panel}</span></div>
         <div className="workflow-actions">
           <button aria-pressed={view === "tree"} onClick={() => setView("tree")}>{copy.tree}</button>
           <button aria-pressed={view === "board"} onClick={() => setView("board")}>{copy.board}</button>
@@ -311,7 +335,8 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
       <div className="workflow-body">
         <div className="workflow-main">
           {snapshot && <div className={`workflow-stage ${view === "board" ? "is-hidden" : ""}`} inert={view === "board"} aria-hidden={view === "board"}>
-            <WorkflowTreeCanvas projectPath={projectPath} projectName={projectName} snapshot={snapshot} onAdd={addCard} onSelect={select} selectedTicketId={selectedId ?? undefined} onDraft={openComposer} />
+            <WorkflowTreeCanvas projectPath={projectPath} projectName={projectName} snapshot={snapshot} onAdd={addCard} onEdit={editCard}
+              onStart={start} busy={busy} onSelect={select} selectedTicketId={selectedId} onDraft={openComposer} />
           </div>}
           {snapshot && view === "board" && <div className="workflow-board" aria-label={copy.board}>
             {ticketGroups(snapshot.tickets).map((column) => (
@@ -363,7 +388,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose }: {
           )}
         </aside>}
         {newCard && <aside className="workflow-detail" aria-label={copy.create}>
-          <header><h2>{newCard.kind === "feature" ? copy.createFeature : newCard.kind === "issue" ? copy.createIssue : copy.createTicket}</h2>
+          <header><h2>{{ feature: copy.createFeature, issue: copy.createIssue, ticket: copy.createTicket, note: copy.createNote }[newCard.kind]}</h2>
             <button type="button" aria-label={copy.closePanel} onClick={closeInspector} disabled={busy}>×</button></header>
           <WorkflowField label={copy.parent}>{parentTitle}</WorkflowField>
           <form className="workflow-card-form" onSubmit={(event) => { event.preventDefault(); createCard(); }}>

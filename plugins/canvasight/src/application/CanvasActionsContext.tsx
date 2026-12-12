@@ -23,8 +23,8 @@ export interface ConnectedNodeMenuRequest {
 
 export interface CanvasActions {
   updateNodeData: (nodeId: string, patch: Partial<ScatterNodeData>) => void;
-  beginNodeEdit: () => void;
-  commitNodeEdit: () => void;
+  beginNodeEdit: (nodeId: string) => void;
+  commitNodeEdit: (nodeId: string) => void;
   removeAttachment: (nodeId: string, attachmentId: string) => void;
   promoteAttachment: (nodeId: string, attachmentId: string) => void;
   replaceAsset: (nodeId: string) => void;

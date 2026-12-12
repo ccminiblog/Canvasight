@@ -38,16 +38,21 @@ export interface FeatureDraft {
 }
 
 export interface WorkflowSnapshot {
+  revision?: number;
+  project?: { title?: string; description?: string };
   features: WorkflowCard[];
   issues: WorkflowIssue[];
   tickets: WorkflowTicket[];
+  notes?: Array<WorkflowCard & { parentId: string }>;
   draft?: { requestId: string; feature: FeatureDraft } | null;
 }
 
 export type WorkflowDecision = "submit" | "accept" | "return";
-export type WorkflowCardKind = "feature" | "issue" | "ticket";
+export type WorkflowCardKind = "feature" | "issue" | "ticket" | "note";
+export type WorkflowCardText = { title?: string; description?: string };
 export type WorkflowChange =
   | { action: "add-card"; requestId: string; kind: WorkflowCardKind; parentId?: string; title: string; description: string; acceptance?: string; dependsOn?: string[] }
+  | { action: "edit-card"; kind: WorkflowCardKind | "project"; cardId: string; base: WorkflowCardText; changes: WorkflowCardText }
   | { action: "commit"; requestId: string; feature: FeatureDraft }
   | { action: "discard"; requestId: string }
   | { action: "submit"; ticketId: string; evidence: string }

@@ -11,6 +11,7 @@ export class WorkflowError extends Error {
 
 const ticketIdPrefix = "workflow-ticket-";
 const draftIdPrefix = "workflow-draft-";
+const projectCardId = "workflow-project-root";
 const newId = (kind) => `workflow-${kind}-${crypto.randomUUID()}`;
 const badInput = (message) => new WorkflowError(400, message, "invalid_workflow_input");
 const conflict = (message, code, details) => new WorkflowError(409, message, code, details);
@@ -92,8 +93,8 @@ function normalizeFeatureDraft(feature, existing) {
 }
 
 export function workflowSnapshot(workflow) {
-  const { features, issues, tickets, draft, revision } = workflow;
-  return { features, issues, tickets, revision, ...(draft ? { draft } : {}) };
+  const { features, issues, tickets, notes = [], project, draft, revision } = workflow;
+  return { features, issues, tickets, notes, revision, ...(project ? { project } : {}), ...(draft ? { draft } : {}) };
 }
 
 function commitFeature(workflow, input) {
@@ -165,6 +166,17 @@ function addCard(workflow, input) {
       collection = workflow.tickets;
       break;
     }
+    case "note": {
+      const parentId = requiredText(input.parentId, "Note parentId");
+      if (parentId !== projectCardId && ![workflow.features, workflow.issues, workflow.tickets].some(
+        (cards) => cards.some(({ id }) => id === parentId)
+      )) {
+        throw badInput("The Note parent is not in this project's workflow tree.");
+      }
+      card.parentId = parentId;
+      collection = workflow.notes ??= [];
+      break;
+    }
     default:
       throw badInput("Unsupported Canvasight card kind.");
   }
@@ -177,6 +189,45 @@ function addCard(workflow, input) {
   }
   collection.push({ id: newId(kind), ...card });
   workflow.receipts.push({ requestId, fingerprint });
+  return true;
+}
+
+function editCard(workflow, input) {
+  const { kind, base, changes } = input;
+  const cardId = requiredText(input.cardId, "cardId");
+  const collection = kind === "feature" ? workflow.features
+    : kind === "issue" ? workflow.issues
+      : kind === "ticket" ? workflow.tickets
+        : kind === "note" ? workflow.notes ?? [] : null;
+  if (kind !== "project" && !collection) throw badInput("Unsupported Canvasight card kind.");
+
+  for (const values of [base, changes]) {
+    if (!values || typeof values !== "object" || Array.isArray(values) ||
+        Object.entries(values).some(([field, value]) => (field !== "title" && field !== "description") || typeof value !== "string")) {
+      throw badInput("Card edits may only contain title and description text.");
+    }
+  }
+  const fields = Object.keys(changes);
+  if (!fields.length || fields.some((field) => !Object.hasOwn(base, field))) {
+    throw badInput("Provide the previous text for every edited card field.");
+  }
+  const next = { ...changes };
+  if (Object.hasOwn(next, "title")) next.title = requiredText(next.title, "Card title");
+  const card = kind === "project" && cardId === projectCardId
+    ? workflow.project ?? {}
+    : collection?.find(({ id }) => id === cardId);
+  if (!card) throw new WorkflowError(404, "Canvasight card not found in this project.", "workflow_card_not_found");
+
+  // The client supplies its visible default project title until an override exists.
+  const current = kind === "project" ? { title: base.title, description: "", ...card } : card;
+  const changed = fields.filter((field) => current[field] !== next[field]);
+  const stale = changed.filter((field) => current[field] !== base[field]);
+  if (stale.length) {
+    throw conflict("This card changed while you were editing it. Reload its current text before saving.", "workflow_card_changed", { fields: stale });
+  }
+  if (!changed.length) return false;
+  Object.assign(card, next);
+  if (kind === "project") workflow.project = card;
   return true;
 }
 
@@ -214,6 +265,8 @@ export function updateWorkflow(workflow, input) {
       return commitFeature(workflow, input);
     case "add-card":
       return addCard(workflow, input);
+    case "edit-card":
+      return editCard(workflow, input);
     case "submit": {
       const ticket = workflowTicket(workflow, requiredText(input.ticketId, "ticketId"));
       verifyStatus(ticket, "in_progress");
