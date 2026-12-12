@@ -103,7 +103,7 @@ describe("workflow canvas projection", () => {
     };
     const graph = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: grouped, expanded: new Set(["f", "i"]) });
     const heights = new Map([["i", 250], ["brief", 100]]);
-    const [group] = projectWorkflowGroups(grouped, graph.nodes, heights);
+    const [group] = projectWorkflowGroups(grouped, graph.nodes, graph.edges, heights);
     expect(group).toMatchObject({ id: "bundle", type: "workflowGroup", data: { memberCount: 2, assetCount: 1 } });
     for (const member of graph.nodes.filter(node => grouped.groups[0].memberIds.includes(node.id))) {
       expect(member.parentId).toBeUndefined();
@@ -112,15 +112,53 @@ describe("workflow canvas projection", () => {
       expect(graph.edges.find(edge => edge.target === member.id)?.source).toBe("f");
     }
     const collapsed = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: grouped });
-    expect(projectWorkflowGroups(grouped, collapsed.nodes, heights)).toEqual([]);
+    expect(projectWorkflowGroups(grouped, collapsed.nodes, collapsed.edges, heights)).toEqual([]);
+  });
+
+  it("grows and shrinks the group frame with visible child branches", () => {
+    const grouped = {
+      ...snapshot,
+      features: [...snapshot.features, { id: "f2", title: "访问权限", description: "" }],
+      groups: [{ id: "bundle", title: "项目创建", description: "", memberIds: ["f", "f2"] }]
+    };
+    const frame = (expanded: string[]) => {
+      const graph = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: grouped, expanded: new Set(expanded) });
+      return projectWorkflowGroups(grouped, graph.nodes, graph.edges, new Map())[0];
+    };
+    const initial = frame([]);
+    const throughIssues = frame(["f"]);
+    const throughTickets = frame(["f", "i"]);
+    expect(throughIssues.data.frameMemberIds).toEqual(["f", "f2", "i"]);
+    expect(throughTickets.data).toMatchObject({ frameMemberIds: ["f", "f2", "i", "a", "b", "c"], memberCount: 2 });
+    expect(Number(throughIssues.style?.width)).toBeGreaterThan(Number(initial.style?.width));
+    expect(Number(throughTickets.style?.width)).toBeGreaterThan(Number(throughIssues.style?.width));
+    expect(frame(["i"]).style).toEqual(initial.style);
+  });
+
+  it("keeps a branch owned by another group out of the parent frame", () => {
+    const grouped = {
+      ...snapshot,
+      features: [...snapshot.features, { id: "f2", title: "访问权限", description: "" }],
+      groups: [
+        { id: "outer", title: "项目创建", description: "", memberIds: ["f", "f2"] },
+        { id: "inner", title: "创建体验", description: "", memberIds: ["i", "a"] }
+      ]
+    };
+    const graph = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: grouped, expanded: new Set(["f", "i"]) });
+    const [outer, inner] = projectWorkflowGroups(grouped, graph.nodes, graph.edges, new Map());
+    const [outerWithInnerFolded, folded] = projectWorkflowGroups(grouped, graph.nodes, graph.edges, new Map(), new Set(["inner"]));
+    expect(outer.data.frameMemberIds).toEqual(["f", "f2"]);
+    expect(inner.data.frameMemberIds).toEqual(["i", "a", "b", "c"]);
+    expect(outerWithInnerFolded.style).toEqual(outer.style);
+    expect(folded.data.frameMemberIds).toEqual(["i", "a"]);
   });
 
   it("collapses to a native-sized summary and bundles only external edges", () => {
     const grouped = { ...snapshot, groups: [{ id: "bundle", title: "创建项目", description: "", memberIds: ["i", "a", "b"] }] };
     const graph = projectWorkflowGraph({ projectName: "TraceBranch", snapshot: grouped, expanded: new Set(["f", "i"]) });
     const collapsed = new Set(["bundle"]);
-    const [summary] = projectWorkflowGroups(grouped, graph.nodes, new Map(), collapsed);
-    expect(summary).toMatchObject({ style: { width: 320, height: 72 }, data: { collapsed: true } });
+    const [summary] = projectWorkflowGroups(grouped, graph.nodes, graph.edges, new Map(), collapsed);
+    expect(summary).toMatchObject({ style: { width: 320, height: 72 }, data: { collapsed: true, frameMemberIds: ["i", "a", "b"] } });
     expect(summary.draggable).toBeUndefined();
     const projection = projectCollapsedWorkflowGroups(grouped, graph.nodes, graph.edges, collapsed, "bundle");
     expect(projection.nodes.filter(node => node.hidden).map(node => node.id)).toEqual(["i", "a", "b"]);

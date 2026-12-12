@@ -22,6 +22,10 @@
   pointer-events: auto;
 }
 
+.workflow-tree-canvas .react-flow__node-workflowGroup > .group-node.is-expanded .group-node-header {
+  max-width: 464px;
+}
+
 .workflow-tree-canvas .react-flow__node-workflowGroup > .group-node.is-collapsed {
   pointer-events: auto;
 }
