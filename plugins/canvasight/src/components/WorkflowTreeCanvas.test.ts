@@ -105,6 +105,7 @@ describe("workflow canvas projection", () => {
     const heights = new Map([["i", 250], ["brief", 100]]);
     const [group] = projectWorkflowGroups(grouped, graph.nodes, graph.edges, heights);
     expect(group).toMatchObject({ id: "bundle", type: "workflowGroup", data: { memberCount: 2, assetCount: 1 } });
+    expect(group.dragHandle).toBeUndefined();
     for (const member of graph.nodes.filter(node => grouped.groups[0].memberIds.includes(node.id))) {
       expect(member.parentId).toBeUndefined();
       expect(member.position.y).toBeGreaterThan(group.position.y);

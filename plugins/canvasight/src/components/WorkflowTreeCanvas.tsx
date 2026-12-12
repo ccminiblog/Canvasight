@@ -286,7 +286,7 @@ export function projectWorkflowGroups(snapshot: WorkflowSnapshot, nodes: TreeMem
     const right = Math.max(...members.map(node => node.position.x + memberWidth(node))) + groupPadding;
     const bottom = Math.max(...members.map(node => node.position.y + (heights.get(node.id) ?? taskNodeHeight))) + groupPadding;
     return [{ id: group.id, type: "workflowGroup", position: { x: left, y: top }, ariaLabel: group.title,
-      connectable: false, selectable: true, ...(collapsed ? {} : { dragHandle: ".group-node-header" }), zIndex: 0,
+      connectable: false, selectable: true, zIndex: 0,
       style: collapsed ? collapsedGroupSize : { width: Math.max(groupMinWidth, right - left), height: Math.max(groupMinHeight, bottom - top) },
       data: { title: group.title, description: group.description, memberCount: group.memberIds.length, collapsed, frameMemberIds: members.map(node => node.id),
         assetCount: group.memberIds.filter(id => assetIds.has(id)).length } }];

@@ -26,17 +26,16 @@
   max-width: 464px;
 }
 
-.workflow-tree-canvas .react-flow__node-workflowGroup > .group-node.is-collapsed {
+.workflow-tree-canvas .react-flow__node-workflowGroup > .group-node.is-collapsed,
+.workflow-tree-canvas .react-flow__node-workflowGroup.draggable > .group-node {
   pointer-events: auto;
 }
 
-.workflow-tree-canvas .react-flow__node-workflowGroup.draggable .group-node-header,
-.workflow-tree-canvas .react-flow__node-workflowGroup.draggable > .group-node.is-collapsed {
+.workflow-tree-canvas .react-flow__node-workflowGroup.draggable > .group-node {
   cursor: grab;
 }
 
-.workflow-tree-canvas .react-flow__node-workflowGroup.dragging .group-node-header,
-.workflow-tree-canvas .react-flow__node-workflowGroup.dragging > .group-node.is-collapsed {
+.workflow-tree-canvas .react-flow__node-workflowGroup.dragging > .group-node {
   cursor: grabbing;
 }
 
