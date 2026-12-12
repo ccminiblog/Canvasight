@@ -9,15 +9,19 @@ import { ActionMenuItem } from "./ui/action-menu-item";
 import { IconButton } from "./ui/icon-button";
 import { TooltipAnchor } from "./ui/tooltip";
 
-function GroupNodeComponent({ id, data, selected }: NodeProps<Node<ScatterGroupNodeData, "group">>): ReactElement {
+type GroupNodeProps = NodeProps<Node<ScatterGroupNodeData, "group">> & {
+  workflow?: { memberCount: number; assetCount: number };
+};
+
+function GroupNodeComponent({ id, data, selected, workflow }: GroupNodeProps): ReactElement {
   const actions = useCanvasActions();
   const { t } = useI18n();
   const updateNodeInternals = useUpdateNodeInternals();
   const [title, setTitle] = useState(data.title);
   const [description, setDescription] = useState(data.description);
-  const memberCount = useScatterStore((state) => state.nodes.reduce((count, node) => count + Number(node.type !== "group" && node.parentId === id), 0));
-  const assetCount = useScatterStore((state) => state.nodes.reduce((count, node) => count + Number(node.type === "asset" && node.parentId === id), 0));
-  const collapsed = useScatterStore((state) => state.collapsedGroupIds.includes(id));
+  const memberCount = useScatterStore((state) => workflow?.memberCount ?? state.nodes.reduce((count, node) => count + Number(node.type !== "group" && node.parentId === id), 0));
+  const assetCount = useScatterStore((state) => workflow?.assetCount ?? state.nodes.reduce((count, node) => count + Number(node.type === "asset" && node.parentId === id), 0));
+  const collapsed = useScatterStore((state) => !workflow && state.collapsedGroupIds.includes(id));
   const previousCollapsed = useRef(collapsed);
 
   useEffect(() => setTitle(data.title), [data.title]);
@@ -101,7 +105,7 @@ function GroupNodeComponent({ id, data, selected }: NodeProps<Node<ScatterGroupN
             onClick={() => actions.fitGroup(id)}
           />
         </TooltipAnchor>
-        <TooltipAnchor className="nodrag" label={collapsed ? t("group.expand") : t("group.collapse")}>
+        {!workflow && <><TooltipAnchor className="nodrag" label={collapsed ? t("group.expand") : t("group.collapse")}>
           <IconButton
             className="nodrag"
             filled={false}
@@ -114,7 +118,7 @@ function GroupNodeComponent({ id, data, selected }: NodeProps<Node<ScatterGroupN
         </TooltipAnchor>
         <TooltipAnchor className="nodrag" label={memberCount ? t("group.run") : t("group.runEmpty")}>
           <IconButton filled={false} icon="play-1" size="lg" aria-label={memberCount ? t("group.run") : t("group.runEmpty")} disabled={!memberCount} onClick={() => actions.runNode(id, "flow")} />
-        </TooltipAnchor>
+        </TooltipAnchor></>}
         <RadixDropdownMenu.Root>
           <RadixDropdownMenu.Trigger asChild>
             <IconButton className="nodrag" filled={false} icon="dots-horizontal" size="lg" aria-label={t("task.more")} />
@@ -124,9 +128,9 @@ function GroupNodeComponent({ id, data, selected }: NodeProps<Node<ScatterGroupN
               <RadixDropdownMenu.Item asChild>
                 <ActionMenuItem icon="folder-unshare" label={t("group.ungroupAll")} onClick={() => actions.ungroupNode(id)} />
               </RadixDropdownMenu.Item>
-              <RadixDropdownMenu.Item asChild>
+              {!workflow && <RadixDropdownMenu.Item asChild>
                 <ActionMenuItem icon="trash" label={t("group.delete")} onClick={() => actions.deleteNode(id)} />
-              </RadixDropdownMenu.Item>
+              </RadixDropdownMenu.Item>}
             </RadixDropdownMenu.Content>
           </RadixDropdownMenu.Portal>
         </RadixDropdownMenu.Root>

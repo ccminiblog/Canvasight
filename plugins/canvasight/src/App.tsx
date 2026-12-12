@@ -79,7 +79,7 @@ import {
 import { assetNodeFromAttachment, emptyNode, nodeFromTemplate } from "./domain/canvasNodes";
 import { buildConnectedNodeCandidate } from "./domain/connectedNodeCreation";
 import { shouldDeleteCanvasSelection } from "./domain/canvasKeyboard";
-import { clipboardImageFiles, filesToInputs } from "./infrastructure/fileInputs";
+import { chooseCanvasFiles, clipboardImageFiles, filesToInputs } from "./infrastructure/fileInputs";
 import { openConnectedNodeFilePicker } from "./application/connectedNodeFilePicker";
 import {
   canvasightApi,
@@ -1730,13 +1730,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
   }, [commitCanvasChange, language, nodes, project, setSelectedNodeId, setStatus, t]);
 
   const chooseFilesForCanvas = useCallback(() => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.multiple = true;
-    input.onchange = () => {
-      if (input.files?.length) void createAssetNodes(input.files, "upload", getVisibleCanvasCenterPosition());
-    };
-    input.click();
+    chooseCanvasFiles(files => { void createAssetNodes(files, "upload", getVisibleCanvasCenterPosition()); });
   }, [createAssetNodes, getVisibleCanvasCenterPosition]);
 
   const replaceAsset = useCallback((nodeId: string) => {
@@ -2520,6 +2514,7 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
           setSpacePanActive(true);
         } else if (hasPrimaryModifier && !event.altKey) {
           const action = key === "z" ? () => event.shiftKey ? workflowRef.current?.redo() : workflowRef.current?.undo()
+            : key === "g" && workspaceView === "tree" ? () => event.shiftKey ? workflowRef.current?.ungroup() : workflowRef.current?.group()
             : !event.shiftKey && key === "0" && workspaceView === "tree" ? fitActiveCanvas
               : !event.shiftKey && key === "n" && workspaceView === "tree" ? addWorkflowChild
                 : !event.shiftKey && key === "enter" ? () => workflowRef.current?.run()
@@ -2868,17 +2863,17 @@ function CanvasightWorkspace({ agentTeamEnabled, onOpenSettings }: CanvasightWor
                 t={t}
               />
               <CanvasCreationToolbar
-                canGroup={!workflowVisible && canGroup}
-                canUngroup={!workflowVisible && canUngroup}
-                canAddAsset={!workflowVisible}
+                canGroup={workflowVisible ? Boolean(workspaceView === "tree" && !activeWorkflow?.busy && activeWorkflow?.canGroup) : canGroup}
+                canUngroup={workflowVisible ? Boolean(workspaceView === "tree" && !activeWorkflow?.busy && activeWorkflow?.canUngroup) : canUngroup}
+                canAddAsset={!workflowVisible || Boolean(workspaceView === "tree" && activeWorkflow && !activeWorkflow.busy)}
                 canvasTool={canvasTool}
-                onAddAsset={chooseFilesForCanvas}
+                onAddAsset={workflowVisible ? () => workflowRef.current?.addAssets() : chooseFilesForCanvas}
                 canAddNode={!workflowVisible || workspaceView === "tree"}
                 onAddNode={workflowVisible ? addWorkflowChild : addNode}
-                onGroup={groupSelectedNodes}
+                onGroup={workflowVisible ? () => workflowRef.current?.group() : groupSelectedNodes}
                 onSelectTool={selectCanvasTool}
                 onSetZoom={workflowVisible ? value => workflowRef.current?.zoom(value) : selectCanvasZoom}
-                onUngroup={ungroupSelection}
+                onUngroup={workflowVisible ? () => workflowRef.current?.ungroup() : ungroupSelection}
                 panModeActive={panModeActive}
                 t={t}
                 viewportZoom={workflowVisible ? activeWorkflow?.zoom ?? 1 : viewportZoom}

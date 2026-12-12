@@ -1,3 +1,5 @@
+import type { Attachment } from "../../shared/types";
+
 export const ticketStatuses = ["todo", "in_progress", "in_review", "accepted"] as const;
 
 export type TicketStatus = (typeof ticketStatuses)[number];
@@ -19,6 +21,19 @@ export interface WorkflowTicket extends WorkflowCard {
   status: TicketStatus;
   evidence?: string;
   reviewVersion?: number;
+}
+
+export interface WorkflowAsset {
+  id: string;
+  parentId: string;
+  attachment: Attachment;
+}
+
+export interface WorkflowGroup {
+  id: string;
+  title: string;
+  description: string;
+  memberIds: string[];
 }
 
 export interface FeatureDraft {
@@ -44,20 +59,31 @@ export interface WorkflowSnapshot {
   issues: WorkflowIssue[];
   tickets: WorkflowTicket[];
   notes?: Array<WorkflowCard & { parentId: string }>;
+  assets?: WorkflowAsset[];
+  groups?: WorkflowGroup[];
   draft?: { requestId: string; feature: FeatureDraft } | null;
 }
 
 export type WorkflowDecision = "submit" | "accept" | "return";
 export type WorkflowCardKind = "feature" | "issue" | "ticket" | "note";
 export type WorkflowCardText = { title?: string; description?: string; acceptance?: string; dependsOn?: string[] };
-export type WorkflowChange =
+export type WorkflowChange = { expectedRevision?: number } & (
+  | { action: "add-assets"; requestId: string; parentId?: string; attachments: Attachment[] }
+  | { action: "replace-asset"; assetId: string; attachment: Attachment }
+  | { action: "remove-asset"; assetId: string }
+  | { action: "group-cards"; requestId: string; title: string; memberIds: string[] }
+  | { action: "ungroup-cards"; ids: string[] }
+  | { action: "edit-group"; groupId: string; title?: string; description?: string }
+  | { action: "set-groups"; base: WorkflowGroup[]; groups: WorkflowGroup[] }
+  | { action: "set-assets"; base: WorkflowAsset[]; assets: WorkflowAsset[]; baseGroups?: WorkflowGroup[]; groups?: WorkflowGroup[] }
   | { action: "add-card"; requestId: string; kind: WorkflowCardKind; parentId?: string; title: string; description: string; acceptance?: string; dependsOn?: string[]; inline?: boolean }
   | { action: "undo-add-card" | "redo-add-card"; kind: WorkflowCardKind; cardId: string }
   | { action: "edit-card"; kind: WorkflowCardKind | "project"; cardId: string; base: WorkflowCardText; changes: WorkflowCardText }
   | { action: "commit"; requestId: string; feature: FeatureDraft }
   | { action: "discard"; requestId: string }
   | { action: "submit"; ticketId: string; evidence: string }
-  | { action: "accept" | "return"; ticketId: string; reviewVersion: number };
+  | { action: "accept" | "return"; ticketId: string; reviewVersion: number }
+);
 
 export function pendingDependencies(ticket: WorkflowTicket, tickets: WorkflowTicket[]): string[] {
   const accepted = new Set(tickets.filter((candidate) => candidate.status === "accepted").map((candidate) => candidate.id));

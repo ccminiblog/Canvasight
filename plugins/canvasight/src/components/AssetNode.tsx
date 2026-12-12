@@ -13,13 +13,17 @@ import { ConnectButton } from "./ConnectButton";
 import { Icon } from "./ui/icon";
 import { IconButton } from "./ui/icon-button";
 
-function AssetNodeComponent({ id, data, selected }: NodeProps<Node<ScatterAssetNodeData, "asset">>): ReactElement {
+type AssetNodeProps = NodeProps<Node<ScatterAssetNodeData, "asset">> & {
+  workflow?: { canReplace: boolean; canRemove: boolean };
+};
+
+function AssetNodeComponent({ id, data, selected, workflow }: AssetNodeProps): ReactElement {
   const actions = useCanvasActions();
   const { t } = useI18n();
   const [imageSrc, setImageSrc] = useState("");
   const [imageStatus, setImageStatus] = useState<"loading" | "ready" | "error">(data.asset.kind === "image" ? "loading" : "ready");
   const assetBaseUrl = useSyncExternalStore(subscribeCanvasightRuntimeData, getCanvasightAssetBaseUrl, getCanvasightAssetBaseUrl);
-  const hasParent = useScatterStore((state) =>
+  const hasParent = useScatterStore((state) => Boolean(workflow) ||
     state.edges.some((edge) => edge.target === id && state.nodes.some((node) => node.id === edge.source))
   );
 
@@ -77,7 +81,7 @@ function AssetNodeComponent({ id, data, selected }: NodeProps<Node<ScatterAssetN
           <ConnectButton nodeId={id} side="left" />
         ) : null}
       </Handle>
-      <div className="asset-node-controls">
+      {(!workflow || workflow.canReplace || workflow.canRemove) && <div className="asset-node-controls">
         <div className="asset-node-menu">
           <RadixDropdownMenu.Root>
             <RadixDropdownMenu.Trigger asChild>
@@ -85,17 +89,17 @@ function AssetNodeComponent({ id, data, selected }: NodeProps<Node<ScatterAssetN
             </RadixDropdownMenu.Trigger>
             <RadixDropdownMenu.Portal>
               <RadixDropdownMenu.Content className="dropdown-content node-action-menu" sideOffset={8} align="end">
-                <RadixDropdownMenu.Item asChild>
+              {(!workflow || workflow.canReplace) && <RadixDropdownMenu.Item asChild>
                   <ActionMenuItem icon="upload-documents" label={t("asset.replaceFile")} onClick={() => actions.replaceAsset(id)} />
-                </RadixDropdownMenu.Item>
-                <RadixDropdownMenu.Item asChild>
+              </RadixDropdownMenu.Item>}
+              {(!workflow || workflow.canRemove) && <RadixDropdownMenu.Item asChild>
                   <ActionMenuItem icon="trash" label={t("task.delete")} onClick={() => actions.deleteNode(id)} />
-                </RadixDropdownMenu.Item>
+              </RadixDropdownMenu.Item>}
               </RadixDropdownMenu.Content>
             </RadixDropdownMenu.Portal>
           </RadixDropdownMenu.Root>
         </div>
-      </div>
+      </div>}
       <div
         className="asset-node-content"
         role={video ? undefined : "button"}
@@ -131,9 +135,9 @@ function AssetNodeComponent({ id, data, selected }: NodeProps<Node<ScatterAssetN
           </div>
         )}
       </div>
-      <Handle type="source" position={Position.Right} className="node-handle">
+      {!workflow && <Handle type="source" position={Position.Right} className="node-handle">
         <ConnectButton nodeId={id} side="right" />
-      </Handle>
+      </Handle>}
     </article>
   );
 }

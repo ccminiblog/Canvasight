@@ -107,6 +107,7 @@ function CanvasFlowSurfaceComponent({ panModeActive, workflow = false, nodeTypes
       panOnScroll
       panOnScrollMode={PanOnScrollMode.Free}
       selectionKeyCode={null}
+      {...(workflow ? { multiSelectionKeyCode: ["Meta", "Control", "Shift"] } : {})}
       selectionOnDrag={!panModeActive}
       zoomActivationKeyCode="Meta"
       zoomOnDoubleClick={false}

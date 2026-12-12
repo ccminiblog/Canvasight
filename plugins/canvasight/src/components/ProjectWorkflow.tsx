@@ -11,10 +11,13 @@ import {
   type WorkflowCardKind,
   type WorkflowChange,
   type WorkflowDecision,
+  type WorkflowAsset,
+  type WorkflowGroup,
   type WorkflowSnapshot,
   type WorkflowTicket
 } from "../domain/projectWorkflow";
 import { canvasightApi, WorkflowDeliveryUnknownError } from "../lib/canvasightApi";
+import { chooseCanvasFiles, filesToInputs } from "../infrastructure/fileInputs";
 import { useI18n } from "../lib/i18n";
 import { WorkflowTreeCanvas, type WorkflowTreeControls } from "./WorkflowTreeCanvas";
 
@@ -77,7 +80,9 @@ interface DraftEditor {
 type Edit = Extract<WorkflowChange, { action: "edit-card" }>;
 type HistoryAction = { type: "add"; kind: WorkflowCardKind; id: string }
   | { type: "move"; id: string; from: XYPosition; to: XYPosition }
-  | { type: "edit"; command: Edit };
+  | { type: "edit"; command: Edit }
+  | { type: "groups"; from: WorkflowGroup[]; to: WorkflowGroup[] }
+  | { type: "assets"; from: WorkflowAsset[]; to: WorkflowAsset[]; oldGroups?: WorkflowGroup[]; newGroups?: WorkflowGroup[] };
 
 export interface ProjectWorkflowState {
   projectPath: string;
@@ -87,12 +92,17 @@ export interface ProjectWorkflowState {
   zoom: number;
   selectedId: string | null;
   tickets: WorkflowTicket[];
+  canGroup: boolean;
+  canUngroup: boolean;
 }
 
 export interface ProjectWorkflowControls {
   fit(): void;
   zoom(value: number): void;
   addChild(anchor: ConnectedNodeMenuAnchor): void;
+  addAssets(): void;
+  group(): void;
+  ungroup(): void;
   undo(): void;
   redo(): void;
   refresh(): void;
@@ -125,6 +135,7 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   const [composeOpen, setComposeOpen] = useState(false);
   const [focusCardId, setFocusCardId] = useState<string | null>(null);
   const [canvasSelection, setCanvasSelection] = useState<string | null>(null);
+  const [canvasSelectionIds, setCanvasSelectionIds] = useState<string[]>([]);
   const [criteria, setCriteria] = useState("");
   const [prerequisites, setPrerequisites] = useState<string[]>([]);
   const [zoom, setZoom] = useState(1);
@@ -180,13 +191,21 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
   const selectedBlocked = selected && snapshot ? pendingDependencies(selected, snapshot.tickets) : [];
   const nameFor = (id: string) => snapshot?.tickets.find((ticket) => ticket.id === id)?.title || id;
   const activeTicketId = view === "tree" ? canvasSelection : selectedId;
+  const selectedMembers = canvasSelectionIds.filter(id => id !== "workflow-project-root" && !(snapshot?.groups ?? []).some(group => group.id === id));
+  const canGroup = Boolean(snapshot && selectedMembers.length >= 2);
+  const canUngroup = Boolean(snapshot?.groups?.some(group => canvasSelectionIds.includes(group.id) || group.memberIds.some(id => canvasSelectionIds.includes(id))));
   const canRun = (ticket: WorkflowTicket) => ticket.status === "todo" && ticket.acceptance.trim().length > 0
     && pendingDependencies(ticket, snapshot?.tickets ?? []).length === 0;
 
   useEffect(() => {
     onState({ projectPath, undo: history.undo.length > 0, redo: history.redo.length > 0, busy, zoom,
-      selectedId: activeTicketId, tickets: snapshot?.tickets ?? [] });
-  }, [projectPath, onState, history, busy, zoom, activeTicketId, snapshot]);
+      selectedId: activeTicketId, tickets: snapshot?.tickets ?? [], canGroup, canUngroup });
+  }, [projectPath, onState, history, busy, zoom, activeTicketId, snapshot, canGroup, canUngroup]);
+
+  const updateSelection = useCallback((id: string | null, ids: string[] = []) => {
+    setCanvasSelection(id);
+    setCanvasSelectionIds(current => current.length === ids.length && current.every((item, index) => item === ids[index]) ? current : ids);
+  }, []);
 
   function select(ticket: WorkflowTicket) {
     if (pending.current) return;
@@ -228,6 +247,57 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     setHistory(historyRef.current);
   }, []);
 
+  async function liveWorkflow(): Promise<WorkflowSnapshot> {
+    await inlineSave.current;
+    return canvasightApi.getWorkflow();
+  }
+
+  function addAssets() {
+    if (!snapshot || pending.current || view !== "tree") return;
+    const parentId = [...snapshot.features, ...snapshot.issues, ...snapshot.tickets, ...(snapshot.notes ?? [])]
+      .find(card => card.id === canvasSelection)?.id;
+    chooseCanvasFiles(files => { void transact(async () => {
+      const attachments = await canvasightApi.saveAttachments(projectPath, await filesToInputs(files, "upload"));
+      if (!attachments.length) return;
+      const before = await liveWorkflow();
+      const next = await change({ action: "add-assets", requestId: nanoid(), parentId, attachments, expectedRevision: before.revision });
+      remember({ type: "assets", from: before.assets ?? [], to: next.assets ?? [] });
+      const added = next.assets?.find(asset => asset.attachment.id === attachments[0].id);
+      if (added) treeRef.current?.locate(added.id);
+    }); });
+  }
+
+  function replaceAsset(assetId: string) {
+    if (!snapshot || pending.current) return;
+    chooseCanvasFiles(files => { void transact(async () => {
+      const [attachment] = await canvasightApi.saveAttachments(projectPath, await filesToInputs(files, "upload"));
+      if (!attachment) return;
+      const before = await liveWorkflow();
+      const next = await change({ action: "replace-asset", assetId, attachment, expectedRevision: before.revision });
+      remember({ type: "assets", from: before.assets ?? [], to: next.assets ?? [] });
+    }); }, false);
+  }
+
+  function removeAsset(assetId: string) {
+    if (!snapshot) return;
+    void transact(async () => {
+      const before = await liveWorkflow();
+      const next = await change({ action: "remove-asset", assetId, expectedRevision: before.revision });
+      remember({ type: "assets", from: before.assets ?? [], to: next.assets ?? [], oldGroups: before.groups ?? [], newGroups: next.groups ?? [] });
+    });
+  }
+
+  function changeGroups(command: Extract<WorkflowChange, { action: "group-cards" | "ungroup-cards" | "edit-group" }>) {
+    if (!snapshot || view !== "tree") return;
+    void transact(async () => {
+      const before = await liveWorkflow();
+      const from = before.groups ?? [];
+      const next = await change({ ...command, expectedRevision: before.revision });
+      const to = next.groups ?? [];
+      if (JSON.stringify(from) !== JSON.stringify(to)) remember({ type: "groups", from, to });
+    });
+  }
+
   function replay(direction: "undo" | "redo") {
     void transact(async () => {
       if (inlineSave.current && !await inlineSave.current) return;
@@ -238,6 +308,13 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
         if (direction === "undo" && selectedId === entry.id) setSelectedId(null);
       } else if (entry.type === "move") {
         setPositionRestore({ id: entry.id, position: direction === "undo" ? entry.from : entry.to });
+      } else if (entry.type === "groups") {
+        await change({ action: "set-groups", base: direction === "undo" ? entry.to : entry.from,
+          groups: direction === "undo" ? entry.from : entry.to });
+      } else if (entry.type === "assets") {
+        await change({ action: "set-assets", base: direction === "undo" ? entry.to : entry.from, assets: direction === "undo" ? entry.from : entry.to,
+          ...(entry.oldGroups && entry.newGroups ? { baseGroups: direction === "undo" ? entry.newGroups : entry.oldGroups,
+            groups: direction === "undo" ? entry.oldGroups : entry.newGroups } : {}) });
       } else {
         const { command } = entry;
         await change(direction === "undo" ? { ...command, base: command.changes, changes: command.base } : command);
@@ -371,6 +448,11 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
     fit: () => treeRef.current?.fit(),
     zoom: value => treeRef.current?.zoom(value),
     addChild: anchor => treeRef.current?.addChild(anchor),
+    addAssets,
+    group() {
+      if (canGroup) changeGroups({ action: "group-cards", requestId: nanoid(), memberIds: selectedMembers, title: language === "zh" ? "新建分组" : "New group" });
+    },
+    ungroup() { if (canUngroup) changeGroups({ action: "ungroup-cards", ids: canvasSelectionIds }); },
     undo: () => replay("undo"),
     redo: () => replay("redo"),
     refresh: () => { void transact(async () => { await inlineSave.current; await refresh(); }); },
@@ -415,7 +497,10 @@ export function ProjectWorkflow({ projectPath, projectName, onClose, ref, visibl
           {snapshot && <div className={`workflow-stage ${view === "board" ? "is-hidden" : ""}`} inert={view === "board"} aria-hidden={view === "board"}>
             <WorkflowTreeCanvas ref={treeRef} projectPath={projectPath} projectName={projectName} snapshot={snapshot} onAdd={addCard} onEdit={editCard}
               focusCardId={focusCardId} onFocusHandled={id => setFocusCardId(current => current === id ? null : current)}
-              onSelectionChange={setCanvasSelection} onZoomChange={setZoom} panModeActive={panModeActive} positionRestore={positionRestore}
+              onSelectionChange={updateSelection} onZoomChange={setZoom} panModeActive={panModeActive} positionRestore={positionRestore}
+              onEditGroup={(groupId, fields) => changeGroups({ action: "edit-group", groupId, ...fields })}
+              onUngroup={ids => changeGroups({ action: "ungroup-cards", ids })}
+              onReplaceAsset={replaceAsset} onRemoveAsset={removeAsset}
               onMoveCard={(id, from, to) => remember({ type: "move", id, from, to })}
               onStart={start} busy={busy} onSelect={select} selectedTicketId={selectedId} onDraft={openComposer} />
           </div>}

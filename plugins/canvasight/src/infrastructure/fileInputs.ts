@@ -1,5 +1,16 @@
 import type { AttachmentInput } from "../../shared/types";
 
+export function chooseCanvasFiles(callback: (files: File[]) => void, multiple = true): void {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.multiple = multiple;
+  input.onchange = () => {
+    const files = Array.from(input.files ?? []);
+    if (files.length) callback(files);
+  };
+  input.click();
+}
+
 function fileExtensionFromMime(mime: string): string {
   const normalized = mime.toLowerCase();
   if (normalized === "image/jpeg") return ".jpg";

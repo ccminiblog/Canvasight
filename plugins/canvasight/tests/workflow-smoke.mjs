@@ -162,7 +162,7 @@ test("feature review, project isolation, and guarded serial/parallel Ticket star
     const first = await h.openSession();
     const second = await h.openSession("workflow-second-thread");
     const original = await h.request(first.workflow);
-    assert.deepEqual(original, { features: [], issues: [], tickets: [], notes: [], revision: 0 });
+    assert.deepEqual(original, { features: [], issues: [], tickets: [], notes: [], assets: [], groups: [], revision: 0 });
     const originalGraph = first.document;
 
     const staged = await h.stageThroughMcp(feature);
@@ -577,6 +577,74 @@ test("configure inline Ticket acceptance and prerequisites without weakening the
     assert.equal((await h.request(first.workflow, edit(inline.id, { acceptance: "The API is verified." }, { acceptance: "" }), 409)).code, "workflow_ticket_state_conflict");
     assert.equal((await h.request(first.workflow, edit(inline.id, { dependsOn: [prerequisite.id] }, { dependsOn: [] }), 409)).code, "workflow_ticket_state_conflict");
     assert.equal((await h.request(first.workflow, { action: "undo-add-card", kind: "ticket", cardId: inline.id }, 409)).code, "workflow_card_undo_conflict");
+  } finally {
+    await h.stopDaemon();
+    await fsp.rm(h.root, { recursive: true, force: true });
+  }
+});
+
+test("workflow assets and groups preserve files, memberships, and ticket prerequisites", { timeout: 30_000 }, async () => {
+  const h = await harness();
+  try {
+    await h.startDaemon();
+    const session = await h.openSession();
+    const commit = await h.request(session.workflow, { action: "commit", requestId: "asset-group-feature", feature });
+    const [a, b, c] = commit.tickets;
+    const [file, media] = await h.request(`${session.rootRoute}/attachments`, { files: [
+      { name: "验收说明.txt", mime: "text/plain", source: "upload", dataBase64: Buffer.from("verification note").toString("base64") },
+      { name: "diagram.svg", mime: "application/octet-stream", source: "upload", dataBase64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString("base64") }
+    ] });
+
+    await h.request(session.workflow, { action: "add-assets", requestId: "invalid-parent", parentId: "missing-parent", attachments: [file] }, 400);
+    const other = await h.request("/api/sessions", { projectPath: h.otherProjectPath, threadId: "asset-group-other-project" });
+    await h.request(`/api/sessions/${other.session.sessionId}/workflow`, { action: "add-assets", requestId: "foreign-asset", attachments: [file] }, 400);
+    const add = { action: "add-assets", requestId: "upload-assets", parentId: a.id, attachments: [file, media] };
+    const added = await h.request(session.workflow, add);
+    assert.deepEqual(await h.request(session.workflow, add), added);
+    const [fileCard, mediaCard] = added.assets;
+    assert.equal(fileCard.attachment.kind, "file");
+    assert.equal(mediaCard.attachment.kind, "image");
+    assert.equal(mediaCard.attachment.mime, "image/svg+xml");
+    assert.equal(mediaCard.parentId, a.id);
+    assert.equal(fileCard.attachment.originalName, "验收说明.txt");
+    assert.match(fileCard.attachment.fileUrl, /^\/api\/asset\?/);
+
+    const group = { action: "group-cards", requestId: "make-group", title: "Acceptance files", memberIds: [a.id, fileCard.id, mediaCard.id] };
+    assert.equal((await h.request(session.workflow, { ...group, expectedRevision: commit.revision }, 409)).code, "workflow_revision_changed");
+    const first = await h.request(session.workflow, { ...group, expectedRevision: added.revision });
+    assert.deepEqual(await h.request(session.workflow, group), first);
+    const firstGroup = first.groups[0];
+    await h.request(session.workflow, { ...group, requestId: "invalid-group", memberIds: ["workflow-project-root", a.id] }, 400);
+    await h.request(session.workflow, { action: "set-groups", base: first.groups, groups: [firstGroup, { ...firstGroup, id: "workflow-group-duplicate", memberIds: [a.id, b.id] }] }, 409);
+    const regrouped = await h.request(session.workflow, { ...group, requestId: "regroup-cards", memberIds: [a.id, fileCard.id] });
+    assert.equal(regrouped.groups.length, 1);
+    assert.notEqual(regrouped.groups[0].id, firstGroup.id);
+    assert.deepEqual(regrouped.groups[0].memberIds, [a.id, fileCard.id]);
+    const ungrouped = await h.request(session.workflow, { action: "ungroup-cards", ids: [fileCard.id] });
+    assert.deepEqual(ungrouped.groups, []);
+    const restored = await h.request(session.workflow, { action: "set-groups", base: [], groups: regrouped.groups });
+    assert.deepEqual(restored.groups, regrouped.groups);
+    await h.request(session.workflow, { action: "set-groups", base: [], groups: first.groups }, 409);
+    assert.equal((await h.request(session.run, { workflowTicketId: c.id }, 409)).code, "workflow_ticket_blocked");
+
+    const removed = await h.request(session.workflow, { action: "remove-asset", assetId: fileCard.id });
+    assert.deepEqual(removed.groups, []);
+    assert.deepEqual(removed.assets.map(asset => asset.id), [mediaCard.id]);
+    assert.equal(await fsp.readFile(file.storedPath, "utf8"), "verification note");
+    const undone = await h.request(session.workflow, { action: "set-assets", base: removed.assets, assets: restored.assets, baseGroups: removed.groups, groups: restored.groups });
+    assert.deepEqual(undone.assets, restored.assets);
+    assert.deepEqual(undone.groups, restored.groups);
+    await h.request(session.workflow, { action: "set-assets", base: removed.assets, assets: [], baseGroups: removed.groups, groups: [] }, 409);
+    await h.request(session.workflow, { action: "set-assets", base: undone.assets, assets: removed.assets }, 409);
+
+    const persisted = JSON.parse(await fsp.readFile(path.join(h.projectPath, ".scatter", "workflow.json"), "utf8"));
+    assert.equal(persisted.assets[0].attachment.fileUrl, "");
+    await h.stopDaemon();
+    await h.startDaemon();
+    const reopened = await h.openSession("asset-group-reopened-thread");
+    assert.deepEqual(reopened.document, session.document);
+    assert.deepEqual(await h.request(reopened.workflow), undone);
+    assert.deepEqual(undone.tickets, commit.tickets);
   } finally {
     await h.stopDaemon();
     await fsp.rm(h.root, { recursive: true, force: true });

@@ -98,8 +98,180 @@ function normalizeFeatureDraft(feature, existing) {
 }
 
 export function workflowSnapshot(workflow) {
-  const { features, issues, tickets, notes = [], project, draft, revision } = workflow;
-  return { features, issues, tickets, notes, revision, ...(project ? { project } : {}), ...(draft ? { draft } : {}) };
+  const { features, issues, tickets, notes = [], assets = [], groups = [], project, draft, revision } = workflow;
+  return { features, issues, tickets, notes, assets, groups, revision, ...(project ? { project } : {}), ...(draft ? { draft } : {}) };
+}
+
+function workflowCardIds(workflow) {
+  return new Set([workflow.features, workflow.issues, workflow.tickets, workflow.notes ?? [], workflow.assets ?? []]
+    .flatMap(cards => cards.map(({ id }) => id)));
+}
+
+function isAssetParent(workflow, id) {
+  return id === projectCardId || [workflow.features, workflow.issues, workflow.tickets, workflow.notes ?? []].some(cards => cards.some(card => card.id === id));
+}
+
+function receiptFor(workflow, input, data) {
+  const requestId = requiredText(input.requestId, "requestId");
+  if (requestId.startsWith(draftIdPrefix)) throw badInput("Use a separate requestId for this action.");
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ action: input.action, ...data })).digest("hex");
+  const previous = workflow.receipts.find(item => item.requestId === requestId);
+  if (previous && previous.fingerprint !== fingerprint) {
+    throw conflict("This request was already used with different content.", "workflow_request_reused");
+  }
+  return previous ? null : { requestId, fingerprint };
+}
+
+// These attachments are normalized and verified against the project directory by the daemon.
+function addAssets(workflow, input) {
+  const parentId = input.parentId === undefined ? projectCardId : requiredText(input.parentId, "Asset parentId");
+  const attachments = nonemptyList(input.attachments, "attachments");
+  const receipt = receiptFor(workflow, input, { parentId, attachments: attachments.map(({ id, relativePath }) => ({ id, relativePath })) });
+  if (!receipt) return false;
+  if (!isAssetParent(workflow, parentId)) throw badInput("The Asset parent is not in this project.");
+  const assets = workflow.assets ??= [];
+  assets.push(...attachments.map(attachment => ({ id: newId("asset"), parentId, attachment })));
+  workflow.receipts.push(receipt);
+  return true;
+}
+
+function changeAsset(workflow, input) {
+  const assets = workflow.assets ?? [];
+  const assetId = requiredText(input.assetId, "assetId");
+  const index = assets.findIndex(({ id }) => id === assetId);
+  if (index < 0) throw new WorkflowError(404, "Canvasight asset not found in this project.", "workflow_asset_not_found");
+  if (input.action === "replace-asset") {
+    if (assets[index].attachment.id === input.attachment.id && assets[index].attachment.relativePath === input.attachment.relativePath) return false;
+    assets[index] = { ...assets[index], attachment: input.attachment };
+    return true;
+  }
+  assets.splice(index, 1);
+  releaseGroups(workflow, new Set([assetId]));
+  return true;
+}
+
+function setAssets(workflow, input) {
+  if (!Array.isArray(input.base) || !Array.isArray(input.assets)) throw badInput("Provide the previous and next assets.");
+  const current = workflow.assets ?? [];
+  const normalize = assets => assets.map(asset => ({
+    id: requiredText(asset?.id, "assetId"),
+    parentId: requiredText(asset?.parentId, "Asset parentId"),
+    attachment: asset?.attachment
+  }));
+  const serialized = (list) => JSON.stringify(list.map(({ id, parentId, attachment }) => [id, parentId, attachment?.id, attachment?.relativePath]));
+  const next = normalize(input.assets);
+  const base = normalize(input.base);
+  const groupChange = input.groups !== undefined || input.baseGroups !== undefined;
+  const groups = groupChange ? normalizeGroups(input.groups) : workflow.groups ?? [];
+  const currentGroups = JSON.stringify(workflow.groups ?? []);
+  const nextGroups = JSON.stringify(groups);
+  if (serialized(current) === serialized(next) && currentGroups === nextGroups) return false;
+  if (serialized(current) !== serialized(base) || (groupChange && currentGroups !== JSON.stringify(normalizeGroups(input.baseGroups)))) {
+    throw conflict("Assets or groups changed in another window. Reload before undoing or redoing this change.", "workflow_assets_changed");
+  }
+  const nextIds = new Set();
+  for (const asset of next) {
+    if (!asset.id.startsWith("workflow-asset-") || nextIds.has(asset.id)) throw badInput("Asset IDs must be unique workflow IDs.");
+    if (!isAssetParent(workflow, asset.parentId)) throw badInput("The Asset parent is not in this project.");
+    nextIds.add(asset.id);
+  }
+  const removedIds = new Set(current.filter(({ id }) => !nextIds.has(id)).map(({ id }) => id));
+  if (groups.some(({ memberIds }) => memberIds.some(id => removedIds.has(id)))) {
+    throw conflict("Ungroup the affected assets before removing them.", "workflow_asset_group_conflict");
+  }
+  validateGroups({ ...workflow, assets: next }, groups);
+  workflow.assets = next;
+  if (groupChange) workflow.groups = groups;
+  return true;
+}
+
+function groupMemberIds(value) {
+  const ids = nonemptyList(value, "Group members").map(id => requiredText(id, "Member ID"));
+  if (ids.length < 2 || new Set(ids).size !== ids.length) throw badInput("A group needs at least two distinct cards.");
+  return ids;
+}
+
+function validateGroups(workflow, groups) {
+  const available = workflowCardIds(workflow);
+  const memberIds = new Set();
+  const groupIds = new Set();
+  for (const group of groups) {
+    if (!group.id.startsWith("workflow-group-") || groupIds.has(group.id)) throw badInput("Group IDs must be unique workflow IDs.");
+    groupIds.add(group.id);
+    for (const id of group.memberIds) {
+      if (!available.has(id)) throw badInput("A group may contain only cards from this project, excluding the project root.");
+      if (memberIds.has(id)) throw conflict("Each card can belong to only one group.", "workflow_group_membership_conflict");
+      memberIds.add(id);
+    }
+  }
+}
+
+function groupsWithout(groups, ids) {
+  let changed = false;
+  const next = groups.flatMap(group => {
+    if (ids.has(group.id)) {
+      changed = true;
+      return [];
+    }
+    const memberIds = group.memberIds.filter(id => !ids.has(id));
+    if (memberIds.length === group.memberIds.length) return [group];
+    changed = true;
+    return memberIds.length >= 2 ? [{ ...group, memberIds }] : [];
+  });
+  return changed ? next : groups;
+}
+
+function releaseGroups(workflow, ids) {
+  const groups = workflow.groups ?? [];
+  const next = groupsWithout(groups, ids);
+  if (next === groups) return false;
+  workflow.groups = next;
+  return true;
+}
+
+function groupCards(workflow, input) {
+  const memberIds = groupMemberIds(input.memberIds);
+  const title = requiredText(input.title ?? "Group", "Group title");
+  const receipt = receiptFor(workflow, input, { title, memberIds });
+  if (!receipt) return false;
+  const group = { id: newId("group"), title, description: "", memberIds };
+  const groups = [...groupsWithout(workflow.groups ?? [], new Set(memberIds)), group];
+  validateGroups(workflow, groups);
+  workflow.groups = groups;
+  workflow.receipts.push(receipt);
+  return true;
+}
+
+function editGroup(workflow, input) {
+  const id = requiredText(input.groupId, "groupId");
+  const group = (workflow.groups ?? []).find(group => group.id === id);
+  if (!group) throw new WorkflowError(404, "Canvasight group not found in this project.", "workflow_group_not_found");
+  const title = input.title === undefined ? group.title : requiredText(input.title, "Group title");
+  const description = input.description === undefined ? group.description : optionalText(input.description, "Group description");
+  if (title === group.title && description === group.description) return false;
+  Object.assign(group, { title, description });
+  return true;
+}
+
+function normalizeGroups(groups) {
+  if (!Array.isArray(groups)) throw badInput("Provide the previous and next groups.");
+  return groups.map(group => ({
+    id: requiredText(group?.id, "groupId"),
+    title: requiredText(group?.title, "Group title"),
+    description: optionalText(group?.description, "Group description"),
+    memberIds: groupMemberIds(group?.memberIds)
+  }));
+}
+
+function setGroups(workflow, input) {
+  const current = JSON.stringify(workflow.groups ?? []);
+  const base = JSON.stringify(normalizeGroups(input.base));
+  const groups = normalizeGroups(input.groups);
+  if (current === JSON.stringify(groups)) return false;
+  if (current !== base) throw conflict("Groups changed in another window. Reload before undoing or redoing this change.", "workflow_groups_changed");
+  validateGroups(workflow, groups);
+  workflow.groups = groups;
+  return true;
 }
 
 function commitFeature(workflow, input) {
@@ -231,7 +403,9 @@ function changeInlineCardPresence(workflow, input) {
         workflow.issues.some(({ featureId }) => featureId === cardId) ||
         workflow.tickets.some(({ issueId, dependsOn }) => issueId === cardId || dependsOn.includes(cardId)) ||
         draftTickets.some(({ dependsOn }) => dependsOn.includes(cardId)) ||
-        (workflow.notes ?? []).some(({ parentId }) => parentId === cardId)) {
+        (workflow.notes ?? []).some(({ parentId }) => parentId === cardId) ||
+        (workflow.assets ?? []).some(({ parentId }) => parentId === cardId) ||
+        (workflow.groups ?? []).some(({ memberIds }) => memberIds.includes(cardId))) {
       throw conflict("Undo the child cards or remove their references before undoing this card.", "workflow_card_undo_conflict");
     }
     removed.push({ index, card });
@@ -349,6 +523,21 @@ export function updateWorkflow(workflow, input) {
       return commitFeature(workflow, input);
     case "add-card":
       return addCard(workflow, input);
+    case "add-assets":
+      return addAssets(workflow, input);
+    case "replace-asset":
+    case "remove-asset":
+      return changeAsset(workflow, input);
+    case "set-assets":
+      return setAssets(workflow, input);
+    case "group-cards":
+      return groupCards(workflow, input);
+    case "ungroup-cards":
+      return releaseGroups(workflow, new Set(nonemptyList(input.ids, "Group or member IDs").map(id => requiredText(id, "Group or member ID"))));
+    case "edit-group":
+      return editGroup(workflow, input);
+    case "set-groups":
+      return setGroups(workflow, input);
     case "undo-add-card":
     case "redo-add-card":
       return changeInlineCardPresence(workflow, input);

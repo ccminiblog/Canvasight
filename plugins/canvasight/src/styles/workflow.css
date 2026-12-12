@@ -4,7 +4,7 @@
 .workflow-canvas-content[inert] { visibility: hidden; }
 
 .workflow-entry,
-.project-workflow button:not(.task-node *) {
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *) {
   min-height: 34px;
   padding: 5px 10px;
   border: 1px solid var(--color-border-divider);
@@ -25,16 +25,16 @@
 }
 
 .workflow-entry:hover,
-.project-workflow button:not(.task-node *):hover:not(:disabled) {
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *):hover:not(:disabled) {
   background: var(--color-background-surface-hover);
 }
 
-.project-workflow button:not(.task-node *):disabled {
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *):disabled {
   opacity: .55;
   cursor: default;
 }
 
-.project-workflow button:not(.task-node *):focus-visible,
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *):focus-visible,
 .project-workflow summary:focus-visible,
 .workflow-entry:focus-visible {
   outline: 2px solid var(--color-primary);
@@ -57,24 +57,24 @@
 
 .project-workflow[hidden] { display: none; }
 
-.project-workflow h1:not(.task-node *),
-.project-workflow h2:not(.task-node *),
-.project-workflow h3:not(.task-node *),
-.project-workflow p:not(.task-node *) {
+.project-workflow h1:not(.task-node *, .asset-node *, .group-node *),
+.project-workflow h2:not(.task-node *, .asset-node *, .group-node *),
+.project-workflow h3:not(.task-node *, .asset-node *, .group-node *),
+.project-workflow p:not(.task-node *, .asset-node *, .group-node *) {
   margin: 0;
 }
 
-.project-workflow h1:not(.task-node *) {
+.project-workflow h1:not(.task-node *, .asset-node *, .group-node *) {
   font-size: var(--text-20);
   line-height: var(--line-20);
 }
 
-.project-workflow h2:not(.task-node *) {
+.project-workflow h2:not(.task-node *, .asset-node *, .group-node *) {
   font-size: var(--text-16);
   line-height: var(--line-16);
 }
 
-.project-workflow h3:not(.task-node *),
+.project-workflow h3:not(.task-node *, .asset-node *, .group-node *),
 .workflow-field label {
   font-size: var(--text-14);
   line-height: var(--line-14);
@@ -94,18 +94,18 @@
 }
 
 .workflow-actions button[aria-pressed="true"],
-.project-workflow button:not(.task-node *).workflow-ticket[aria-pressed="true"] {
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *).workflow-ticket[aria-pressed="true"] {
   background: var(--color-primary-subtle);
   border-color: var(--color-primary);
 }
 
-.project-workflow button:not(.task-node *).workflow-primary {
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *).workflow-primary {
   border-color: var(--color-primary);
   background: var(--color-primary);
   color: #fff;
 }
 
-.project-workflow button:not(.task-node *).workflow-primary:hover:not(:disabled) {
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *).workflow-primary:hover:not(:disabled) {
   background: var(--color-primary-hover);
 }
 
@@ -194,8 +194,8 @@
   font-size: var(--text-12);
 }
 
-.project-workflow textarea:not(.task-node *),
-.project-workflow input:not(.task-node *) {
+.project-workflow textarea:not(.task-node *, .asset-node *, .group-node *),
+.project-workflow input:not(.task-node *, .asset-node *, .group-node *) {
   box-sizing: border-box;
   width: 100%;
   padding: 6px 8px;
@@ -207,12 +207,12 @@
   font: inherit;
 }
 
-.project-workflow textarea:not(.task-node *) {
+.project-workflow textarea:not(.task-node *, .asset-node *, .group-node *) {
   resize: vertical;
 }
 
-.project-workflow textarea:not(.task-node *):focus-visible,
-.project-workflow input:not(.task-node *):focus-visible {
+.project-workflow textarea:not(.task-node *, .asset-node *, .group-node *):focus-visible,
+.project-workflow input:not(.task-node *, .asset-node *, .group-node *):focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 1px;
 }
@@ -284,7 +284,7 @@
   font-weight: normal;
 }
 
-.project-workflow button:not(.task-node *).workflow-ticket {
+.project-workflow button:not(.task-node *, .asset-node *, .group-node *).workflow-ticket {
   display: flex;
   width: 100%;
   min-width: 0;

@@ -33,9 +33,10 @@ import {
   workflowSnapshot
 } from "./domain/workflow.mjs";
 import { createGeneratedImageWriter } from "./infrastructure/generated-images.mjs";
+import { createWorkflowAssetNormalizer } from "./infrastructure/workflow-assets.mjs";
 
 const SERVER_NAME = "canvasight";
-const SERVER_VERSION = "0.5.13";
+const SERVER_VERSION = "0.5.14";
 const DEFAULT_PROTOCOL_VERSION = "2024-11-05";
 const CANVASIGHT_WIDGET_URI = "ui://widget/canvasight/canvas.html";
 const CANVASIGHT_FRAMEWORK_QUESTIONS_URI = "ui://widget/canvasight/framework-questions.html";
@@ -1934,7 +1935,8 @@ function workflowPath(projectPath) {
 async function readWorkflow(filePath) {
   try {
     const workflow = JSON.parse(await fsp.readFile(filePath, "utf8"));
-    if (workflow?.version !== 1 || !Array.isArray(workflow.features) || !Array.isArray(workflow.issues) || !Array.isArray(workflow.tickets) || !Array.isArray(workflow.receipts)) {
+    if (workflow?.version !== 1 || !Array.isArray(workflow.features) || !Array.isArray(workflow.issues) || !Array.isArray(workflow.tickets) || !Array.isArray(workflow.receipts) ||
+        ["assets", "groups"].some(field => workflow[field] !== undefined && !Array.isArray(workflow[field]))) {
       throw new WorkflowError(500, "Canvasight workflow data is unreadable.", "invalid_workflow_store");
     }
     return workflow;
@@ -1944,15 +1946,32 @@ async function readWorkflow(filePath) {
   }
 }
 
+function publicWorkflowSnapshot(workflow) {
+  const snapshot = workflowSnapshot(workflow);
+  return { ...snapshot, assets: snapshot.assets.map(asset => ({ ...asset, attachment: normalizeAttachment(asset.attachment) })) };
+}
+
+const normalizeWorkflowAssetChange = createWorkflowAssetNormalizer({ HttpError, isPathInside, normalizeManagedGraphAsset, scatterAssetsDir, toRelativeProjectPath });
+
 async function mutateProjectWorkflow(projectPath, change, assertBoundProject) {
   return withProjectWriteLock(projectPath, async () => {
     const workflow = await readWorkflow(workflowPath(projectPath));
     assertBoundProject?.();
-    if (updateWorkflow(workflow, change)) {
+    if (change?.expectedRevision !== undefined) {
+      if (!Number.isSafeInteger(change.expectedRevision) || change.expectedRevision < 0) {
+        throw new HttpError(400, "expectedRevision must be a non-negative integer", "invalid_workflow_revision");
+      }
+      if (change.expectedRevision !== workflow.revision) {
+        throw new HttpError(409, "Canvasight workflow changed in another window. Reload and try again.", "workflow_revision_changed");
+      }
+    }
+    const safeChange = await normalizeWorkflowAssetChange(projectPath, change);
+    assertBoundProject?.();
+    if (updateWorkflow(workflow, safeChange)) {
       workflow.revision += 1;
       await writeJsonAtomic(workflowPath(projectPath), workflow);
     }
-    return workflowSnapshot(workflow);
+    return publicWorkflowSnapshot(workflow);
   });
 }
 
@@ -5555,7 +5574,7 @@ async function startWorkflowRun(session, input, ticketId, widget) {
       codexTurn: run.codexTurn,
       agentTeam: run.agentTeam,
       markdown,
-      workflow: workflowSnapshot(workflow)
+      workflow: publicWorkflowSnapshot(workflow)
     };
   });
 }
@@ -7003,7 +7022,7 @@ async function handleSessionApi(req, res, url) {
   if (action === "workflow") {
     const projectPath = session.projectPath;
     if (req.method === "GET") {
-      sendJson(res, 200, workflowSnapshot(await readWorkflow(workflowPath(projectPath))));
+      sendJson(res, 200, publicWorkflowSnapshot(await readWorkflow(workflowPath(projectPath))));
       return true;
     }
     assertMethod(req, "POST");

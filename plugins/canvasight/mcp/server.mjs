@@ -268,10 +268,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path3) {
-  if (!path3)
+function getElementAtPath(obj, path4) {
+  if (!path4)
     return obj;
-  return path3.reduce((acc, key) => acc?.[key], obj);
+  return path4.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -599,11 +599,11 @@ function explicitlyAborted(x2, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path3, issues) {
+function prefixIssues(path4, issues) {
   return issues.map((iss) => {
     var _a4;
     (_a4 = iss).path ?? (_a4.path = []);
-    iss.path.unshift(path3);
+    iss.path.unshift(path4);
     return iss;
   });
 }
@@ -820,16 +820,16 @@ function flattenError(error51, mapper = (issue2) => issue2.message) {
 }
 function formatError(error51, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error52, path3 = []) => {
+  const processError = (error52, path4 = []) => {
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path3, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path4, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
       } else {
-        const fullpath = [...path3, ...issue2.path];
+        const fullpath = [...path4, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -856,17 +856,17 @@ function formatError(error51, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error51, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error52, path3 = []) => {
+  const processError = (error52, path4 = []) => {
     var _a4, _b2;
     for (const issue2 of error52.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path3, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path4, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
       } else {
-        const fullpath = [...path3, ...issue2.path];
+        const fullpath = [...path4, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -898,8 +898,8 @@ function treeifyError(error51, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path3 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path3) {
+  const path4 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path4) {
     if (typeof seg === "number")
       segs.push("[".concat(seg, "]"));
     else if (typeof seg === "symbol")
@@ -14268,13 +14268,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path3 = ref.slice(1).split("/").filter(Boolean);
-  if (path3.length === 0) {
+  const path4 = ref.slice(1).split("/").filter(Boolean);
+  if (path4.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path3[0] === defsKey) {
-    const key = path3[1];
+  if (path4[0] === defsKey) {
+    const key = path4[1];
     if (!key || !ctx.defs[key]) {
       throw new Error("Reference not found: ".concat(ref));
     }
@@ -15052,10 +15052,10 @@ var init_v4 = __esm({
 import { spawn } from "node:child_process";
 import crypto3 from "node:crypto";
 import fs2 from "node:fs";
-import fsp2 from "node:fs/promises";
+import fsp3 from "node:fs/promises";
 import http from "node:http";
 import os2 from "node:os";
-import path2 from "node:path";
+import path3 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/types.js
@@ -18285,8 +18285,164 @@ function normalizeFeatureDraft(feature, existing) {
   return draft;
 }
 function workflowSnapshot(workflow) {
-  const { features, issues, tickets, notes = [], project, draft, revision } = workflow;
-  return { features, issues, tickets, notes, revision, ...project ? { project } : {}, ...draft ? { draft } : {} };
+  const { features, issues, tickets, notes = [], assets = [], groups = [], project, draft, revision } = workflow;
+  return { features, issues, tickets, notes, assets, groups, revision, ...project ? { project } : {}, ...draft ? { draft } : {} };
+}
+function workflowCardIds(workflow) {
+  return new Set([workflow.features, workflow.issues, workflow.tickets, workflow.notes ?? [], workflow.assets ?? []].flatMap((cards) => cards.map(({ id }) => id)));
+}
+function isAssetParent(workflow, id) {
+  return id === projectCardId || [workflow.features, workflow.issues, workflow.tickets, workflow.notes ?? []].some((cards) => cards.some((card) => card.id === id));
+}
+function receiptFor(workflow, input, data) {
+  const requestId = requiredText(input.requestId, "requestId");
+  if (requestId.startsWith(draftIdPrefix)) throw badInput("Use a separate requestId for this action.");
+  const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ action: input.action, ...data })).digest("hex");
+  const previous = workflow.receipts.find((item) => item.requestId === requestId);
+  if (previous && previous.fingerprint !== fingerprint) {
+    throw conflict("This request was already used with different content.", "workflow_request_reused");
+  }
+  return previous ? null : { requestId, fingerprint };
+}
+function addAssets(workflow, input) {
+  const parentId = input.parentId === void 0 ? projectCardId : requiredText(input.parentId, "Asset parentId");
+  const attachments = nonemptyList(input.attachments, "attachments");
+  const receipt = receiptFor(workflow, input, { parentId, attachments: attachments.map(({ id, relativePath }) => ({ id, relativePath })) });
+  if (!receipt) return false;
+  if (!isAssetParent(workflow, parentId)) throw badInput("The Asset parent is not in this project.");
+  const assets = workflow.assets ??= [];
+  assets.push(...attachments.map((attachment) => ({ id: newId("asset"), parentId, attachment })));
+  workflow.receipts.push(receipt);
+  return true;
+}
+function changeAsset(workflow, input) {
+  const assets = workflow.assets ?? [];
+  const assetId = requiredText(input.assetId, "assetId");
+  const index = assets.findIndex(({ id }) => id === assetId);
+  if (index < 0) throw new WorkflowError(404, "Canvasight asset not found in this project.", "workflow_asset_not_found");
+  if (input.action === "replace-asset") {
+    if (assets[index].attachment.id === input.attachment.id && assets[index].attachment.relativePath === input.attachment.relativePath) return false;
+    assets[index] = { ...assets[index], attachment: input.attachment };
+    return true;
+  }
+  assets.splice(index, 1);
+  releaseGroups(workflow, /* @__PURE__ */ new Set([assetId]));
+  return true;
+}
+function setAssets(workflow, input) {
+  if (!Array.isArray(input.base) || !Array.isArray(input.assets)) throw badInput("Provide the previous and next assets.");
+  const current = workflow.assets ?? [];
+  const normalize = (assets) => assets.map((asset) => ({
+    id: requiredText(asset?.id, "assetId"),
+    parentId: requiredText(asset?.parentId, "Asset parentId"),
+    attachment: asset?.attachment
+  }));
+  const serialized = (list) => JSON.stringify(list.map(({ id, parentId, attachment }) => [id, parentId, attachment?.id, attachment?.relativePath]));
+  const next = normalize(input.assets);
+  const base = normalize(input.base);
+  const groupChange = input.groups !== void 0 || input.baseGroups !== void 0;
+  const groups = groupChange ? normalizeGroups(input.groups) : workflow.groups ?? [];
+  const currentGroups = JSON.stringify(workflow.groups ?? []);
+  const nextGroups = JSON.stringify(groups);
+  if (serialized(current) === serialized(next) && currentGroups === nextGroups) return false;
+  if (serialized(current) !== serialized(base) || groupChange && currentGroups !== JSON.stringify(normalizeGroups(input.baseGroups))) {
+    throw conflict("Assets or groups changed in another window. Reload before undoing or redoing this change.", "workflow_assets_changed");
+  }
+  const nextIds = /* @__PURE__ */ new Set();
+  for (const asset of next) {
+    if (!asset.id.startsWith("workflow-asset-") || nextIds.has(asset.id)) throw badInput("Asset IDs must be unique workflow IDs.");
+    if (!isAssetParent(workflow, asset.parentId)) throw badInput("The Asset parent is not in this project.");
+    nextIds.add(asset.id);
+  }
+  const removedIds = new Set(current.filter(({ id }) => !nextIds.has(id)).map(({ id }) => id));
+  if (groups.some(({ memberIds }) => memberIds.some((id) => removedIds.has(id)))) {
+    throw conflict("Ungroup the affected assets before removing them.", "workflow_asset_group_conflict");
+  }
+  validateGroups({ ...workflow, assets: next }, groups);
+  workflow.assets = next;
+  if (groupChange) workflow.groups = groups;
+  return true;
+}
+function groupMemberIds(value) {
+  const ids = nonemptyList(value, "Group members").map((id) => requiredText(id, "Member ID"));
+  if (ids.length < 2 || new Set(ids).size !== ids.length) throw badInput("A group needs at least two distinct cards.");
+  return ids;
+}
+function validateGroups(workflow, groups) {
+  const available = workflowCardIds(workflow);
+  const memberIds = /* @__PURE__ */ new Set();
+  const groupIds = /* @__PURE__ */ new Set();
+  for (const group of groups) {
+    if (!group.id.startsWith("workflow-group-") || groupIds.has(group.id)) throw badInput("Group IDs must be unique workflow IDs.");
+    groupIds.add(group.id);
+    for (const id of group.memberIds) {
+      if (!available.has(id)) throw badInput("A group may contain only cards from this project, excluding the project root.");
+      if (memberIds.has(id)) throw conflict("Each card can belong to only one group.", "workflow_group_membership_conflict");
+      memberIds.add(id);
+    }
+  }
+}
+function groupsWithout(groups, ids) {
+  let changed = false;
+  const next = groups.flatMap((group) => {
+    if (ids.has(group.id)) {
+      changed = true;
+      return [];
+    }
+    const memberIds = group.memberIds.filter((id) => !ids.has(id));
+    if (memberIds.length === group.memberIds.length) return [group];
+    changed = true;
+    return memberIds.length >= 2 ? [{ ...group, memberIds }] : [];
+  });
+  return changed ? next : groups;
+}
+function releaseGroups(workflow, ids) {
+  const groups = workflow.groups ?? [];
+  const next = groupsWithout(groups, ids);
+  if (next === groups) return false;
+  workflow.groups = next;
+  return true;
+}
+function groupCards(workflow, input) {
+  const memberIds = groupMemberIds(input.memberIds);
+  const title = requiredText(input.title ?? "Group", "Group title");
+  const receipt = receiptFor(workflow, input, { title, memberIds });
+  if (!receipt) return false;
+  const group = { id: newId("group"), title, description: "", memberIds };
+  const groups = [...groupsWithout(workflow.groups ?? [], new Set(memberIds)), group];
+  validateGroups(workflow, groups);
+  workflow.groups = groups;
+  workflow.receipts.push(receipt);
+  return true;
+}
+function editGroup(workflow, input) {
+  const id = requiredText(input.groupId, "groupId");
+  const group = (workflow.groups ?? []).find((group2) => group2.id === id);
+  if (!group) throw new WorkflowError(404, "Canvasight group not found in this project.", "workflow_group_not_found");
+  const title = input.title === void 0 ? group.title : requiredText(input.title, "Group title");
+  const description = input.description === void 0 ? group.description : optionalText(input.description, "Group description");
+  if (title === group.title && description === group.description) return false;
+  Object.assign(group, { title, description });
+  return true;
+}
+function normalizeGroups(groups) {
+  if (!Array.isArray(groups)) throw badInput("Provide the previous and next groups.");
+  return groups.map((group) => ({
+    id: requiredText(group?.id, "groupId"),
+    title: requiredText(group?.title, "Group title"),
+    description: optionalText(group?.description, "Group description"),
+    memberIds: groupMemberIds(group?.memberIds)
+  }));
+}
+function setGroups(workflow, input) {
+  const current = JSON.stringify(workflow.groups ?? []);
+  const base = JSON.stringify(normalizeGroups(input.base));
+  const groups = normalizeGroups(input.groups);
+  if (current === JSON.stringify(groups)) return false;
+  if (current !== base) throw conflict("Groups changed in another window. Reload before undoing or redoing this change.", "workflow_groups_changed");
+  validateGroups(workflow, groups);
+  workflow.groups = groups;
+  return true;
 }
 function commitFeature(workflow, input) {
   const requestId = requiredText(input.requestId, "requestId");
@@ -18411,7 +18567,7 @@ function changeInlineCardPresence(workflow, input) {
     const card = cards[index];
     if (!card) throw new WorkflowError(404, "Canvasight card could not be found.", "workflow_card_not_found");
     const draftTickets = workflow.draft?.feature.issues.flatMap(({ tickets }) => tickets) ?? [];
-    if (kind === "ticket" && card.status !== "todo" || workflow.issues.some(({ featureId: featureId2 }) => featureId2 === cardId) || workflow.tickets.some(({ issueId: issueId2, dependsOn: dependsOn2 }) => issueId2 === cardId || dependsOn2.includes(cardId)) || draftTickets.some(({ dependsOn: dependsOn2 }) => dependsOn2.includes(cardId)) || (workflow.notes ?? []).some(({ parentId: parentId2 }) => parentId2 === cardId)) {
+    if (kind === "ticket" && card.status !== "todo" || workflow.issues.some(({ featureId: featureId2 }) => featureId2 === cardId) || workflow.tickets.some(({ issueId: issueId2, dependsOn: dependsOn2 }) => issueId2 === cardId || dependsOn2.includes(cardId)) || draftTickets.some(({ dependsOn: dependsOn2 }) => dependsOn2.includes(cardId)) || (workflow.notes ?? []).some(({ parentId: parentId2 }) => parentId2 === cardId) || (workflow.assets ?? []).some(({ parentId: parentId2 }) => parentId2 === cardId) || (workflow.groups ?? []).some(({ memberIds }) => memberIds.includes(cardId))) {
       throw conflict("Undo the child cards or remove their references before undoing this card.", "workflow_card_undo_conflict");
     }
     removed.push({ index, card });
@@ -18511,6 +18667,21 @@ function updateWorkflow(workflow, input) {
       return commitFeature(workflow, input);
     case "add-card":
       return addCard(workflow, input);
+    case "add-assets":
+      return addAssets(workflow, input);
+    case "replace-asset":
+    case "remove-asset":
+      return changeAsset(workflow, input);
+    case "set-assets":
+      return setAssets(workflow, input);
+    case "group-cards":
+      return groupCards(workflow, input);
+    case "ungroup-cards":
+      return releaseGroups(workflow, new Set(nonemptyList(input.ids, "Group or member IDs").map((id) => requiredText(id, "Group or member ID"))));
+    case "edit-group":
+      return editGroup(workflow, input);
+    case "set-groups":
+      return setGroups(workflow, input);
     case "undo-add-card":
     case "redo-add-card":
       return changeInlineCardPresence(workflow, input);
@@ -18970,9 +19141,52 @@ function createGeneratedImageWriter(dependencies) {
   return writeGeneratedImages2;
 }
 
+// mcp/infrastructure/workflow-assets.mjs
+import fsp2 from "node:fs/promises";
+import path2 from "node:path";
+function createWorkflowAssetNormalizer({ HttpError: HttpError2, isPathInside: isPathInside2, normalizeManagedGraphAsset: normalizeManagedGraphAsset2, scatterAssetsDir: scatterAssetsDir2, toRelativeProjectPath: toRelativeProjectPath2 }) {
+  async function normalizeWorkflowAssetAttachment(value, projectPath) {
+    const fieldPath = "attachment";
+    if (typeof value?.id !== "string" || !value.id.trim() || value.storedPath !== void 0 && (typeof value.storedPath !== "string" || value.storedPath && !path2.isAbsolute(value.storedPath))) {
+      throw new HttpError2(400, "attachment must identify a managed project asset", "invalid_workflow_asset");
+    }
+    const attachment = normalizeManagedGraphAsset2(value, projectPath, fieldPath);
+    const [realProjectRoot, realAssetsRoot, realFile, stat] = await Promise.all([
+      fsp2.realpath(projectPath),
+      fsp2.realpath(scatterAssetsDir2(projectPath)),
+      fsp2.realpath(attachment.storedPath),
+      fsp2.lstat(attachment.storedPath)
+    ]).catch((error51) => {
+      if (error51?.code !== "ENOENT") throw error51;
+      throw new HttpError2(400, "attachment must reference an available managed project asset", "invalid_workflow_asset");
+    });
+    if (realAssetsRoot !== path2.join(realProjectRoot, ".scatter", "assets") || !isPathInside2(realFile, realAssetsRoot) || !stat.isFile() || stat.isSymbolicLink()) {
+      throw new HttpError2(400, "attachment must reference a regular managed project asset", "invalid_workflow_asset");
+    }
+    return { ...attachment, relativePath: toRelativeProjectPath2(projectPath, attachment.storedPath), fileUrl: "", size: stat.size };
+  }
+  return async function normalizeWorkflowAssetChange2(projectPath, change) {
+    switch (change?.action) {
+      case "add-assets":
+        if (!Array.isArray(change.attachments) || !change.attachments.length) throw new HttpError2(400, "attachments must contain at least one managed project asset", "invalid_workflow_asset");
+        return { ...change, attachments: await Promise.all(change.attachments.map((attachment) => normalizeWorkflowAssetAttachment(attachment, projectPath))) };
+      case "replace-asset":
+        return { ...change, attachment: await normalizeWorkflowAssetAttachment(change.attachment, projectPath) };
+      case "set-assets":
+        if (!Array.isArray(change.assets)) throw new HttpError2(400, "assets must be an array", "invalid_workflow_asset");
+        return { ...change, assets: await Promise.all(change.assets.map(async (asset) => ({
+          ...asset,
+          attachment: await normalizeWorkflowAssetAttachment(asset?.attachment, projectPath)
+        }))) };
+      default:
+        return change;
+    }
+  };
+}
+
 // mcp/server.source.mjs
 var SERVER_NAME = "canvasight";
-var SERVER_VERSION = "0.5.13";
+var SERVER_VERSION = "0.5.14";
 var DEFAULT_PROTOCOL_VERSION = "2024-11-05";
 var CANVASIGHT_WIDGET_URI = "ui://widget/canvasight/canvas.html";
 var CANVASIGHT_FRAMEWORK_QUESTIONS_URI = "ui://widget/canvasight/framework-questions.html";
@@ -19092,13 +19306,13 @@ var GRAPH_GRID_COLUMNS = 3;
 var IMAGE_EXTENSIONS = /* @__PURE__ */ new Set([".apng", ".avif", ".gif", ".jpg", ".jpeg", ".png", ".svg", ".webp"]);
 var DEFAULT_CODEX_APP_BIN = "/Applications/Codex.app/Contents/Resources/codex";
 var DEFAULT_CHATGPT_APP_BIN = "/Applications/ChatGPT.app/Contents/Resources/codex";
-var DEFAULT_CANVASIGHT_HOME = path2.join(os2.homedir(), ".canvasight");
+var DEFAULT_CANVASIGHT_HOME = path3.join(os2.homedir(), ".canvasight");
 var CLI_CANVASIGHT_HOME = (() => {
   let configured = "";
   for (const argument of process.argv.slice(2)) {
     if (argument.startsWith("--canvasight-home=")) configured = argument.slice("--canvasight-home=".length).trim();
   }
-  return configured ? path2.resolve(configured) : null;
+  return configured ? path3.resolve(configured) : null;
 })();
 var CODEX_APP_SERVER_TURN_CONFIRMATION_METHODS = /* @__PURE__ */ new Set(["turn/started", "item/started", "turn/completed"]);
 var AGENT_TEAM_ROLE_IDS = /* @__PURE__ */ new Set([
@@ -19148,9 +19362,9 @@ var SOFTWARE_PRODUCT_GUIDANCE_FILES = [
   }
 ];
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path2.dirname(__filename);
-var pluginRoot = path2.resolve(__dirname, "..");
-var distRoot = path2.join(pluginRoot, "dist");
+var __dirname = path3.dirname(__filename);
+var pluginRoot = path3.resolve(__dirname, "..");
+var distRoot = path3.join(pluginRoot, "dist");
 var isDaemonMode = process.argv.includes("--daemon");
 var isStopDaemonMode = process.argv.includes("--stop-daemon");
 var sessions = /* @__PURE__ */ new Map();
@@ -19180,17 +19394,17 @@ var HttpError = class extends Error {
   }
 };
 function projectRevisionKey(projectPath) {
-  return path2.resolve(projectPath);
+  return path3.resolve(projectPath);
 }
 var REVISION_POLL_INTERVAL_MS = 5e3;
 var REVISION_POLL_LEASE_MS = 1e4;
 var PRESENTATION_RECOVERY_LEASE_MS = 4e3;
 var PRESENTATION_RECOVERY_COOLDOWN_MS = 5e3;
 function revisionPollLeaseKey(projectPath, threadId) {
-  return JSON.stringify([path2.resolve(projectPath), optionalThreadId(threadId) || ""]);
+  return JSON.stringify([path3.resolve(projectPath), optionalThreadId(threadId) || ""]);
 }
 function presentationRecoveryLeaseKey(projectPath, threadId) {
-  return JSON.stringify([path2.resolve(projectPath), optionalThreadId(threadId) || ""]);
+  return JSON.stringify([path3.resolve(projectPath), optionalThreadId(threadId) || ""]);
 }
 function revisionPollOwner(session, identity) {
   return {
@@ -19327,9 +19541,9 @@ function deprecatedGraphLayoutAdvisories(args) {
     { path: "layout", value: args?.layout },
     ...Array.isArray(args?.pages) ? args.pages.map((page, index) => ({ path: "pages[".concat(index, "].layout"), value: page?.layout })) : []
   ];
-  return requested.filter(({ value }) => value === "vertical" || value === "grid").map(({ path: path3, value }) => ({
+  return requested.filter(({ value }) => value === "vertical" || value === "grid").map(({ path: path4, value }) => ({
     code: "deprecated_graph_layout",
-    path: path3,
+    path: path4,
     message: "Graph layout ".concat(value, " is deprecated for AI writes and was normalized to horizontal.")
   }));
 }
@@ -19399,10 +19613,10 @@ function codexAppRuntime() {
   return { bin: "codex", source: "path_fallback", isDesktop: false };
 }
 function commandAvailableOnPath(command) {
-  const pathEntries = String(process.env.PATH || "").split(path2.delimiter).filter(Boolean);
+  const pathEntries = String(process.env.PATH || "").split(path3.delimiter).filter(Boolean);
   const extensions = process.platform === "win32" ? String(process.env.PATHEXT || ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean) : [""];
   return pathEntries.some(
-    (entry) => extensions.some((extension) => fs2.existsSync(path2.join(entry, "".concat(command).concat(extension.toLowerCase()))) || fs2.existsSync(path2.join(entry, "".concat(command).concat(extension.toUpperCase()))))
+    (entry) => extensions.some((extension) => fs2.existsSync(path3.join(entry, "".concat(command).concat(extension.toLowerCase()))) || fs2.existsSync(path3.join(entry, "".concat(command).concat(extension.toUpperCase()))))
   );
 }
 function codexSkillsRuntime() {
@@ -19429,11 +19643,11 @@ function normalizeProjectPath(projectPath) {
   if (typeof projectPath !== "string" || !projectPath.trim()) {
     throw new HttpError(400, "projectPath is required");
   }
-  return path2.resolve(projectPath);
+  return path3.resolve(projectPath);
 }
 function optionalProjectPath(projectPath) {
   if (typeof projectPath !== "string" || !projectPath.trim()) return null;
-  return path2.resolve(projectPath);
+  return path3.resolve(projectPath);
 }
 function defaultProjectPath() {
   const envNames = [
@@ -19449,15 +19663,15 @@ function defaultProjectPath() {
     const candidate = optionalProjectPath(process.env[envName]);
     if (candidate && candidate !== pluginRoot) return candidate;
   }
-  if (path2.basename(path2.dirname(pluginRoot)) === "plugins") {
-    return path2.resolve(pluginRoot, "../..");
+  if (path3.basename(path3.dirname(pluginRoot)) === "plugins") {
+    return path3.resolve(pluginRoot, "../..");
   }
-  return path2.join(os2.homedir(), "Canvasight");
+  return path3.join(os2.homedir(), "Canvasight");
 }
 function isPluginInternalPath(candidate) {
   if (!candidate) return false;
-  const resolved = path2.resolve(candidate);
-  return resolved === pluginRoot || resolved.startsWith("".concat(pluginRoot).concat(path2.sep));
+  const resolved = path3.resolve(candidate);
+  return resolved === pluginRoot || resolved.startsWith("".concat(pluginRoot).concat(path3.sep));
 }
 async function codexThreadProjectPath(threadId) {
   const resolvedThreadId = optionalThreadId(threadId);
@@ -19486,48 +19700,48 @@ async function resolveSessionProjectPath(projectPath, threadId, options = {}) {
   return defaultProjectPath();
 }
 function projectNameFromPath(projectPath) {
-  return path2.basename(projectPath) || projectPath;
+  return path3.basename(projectPath) || projectPath;
 }
 function canvasightHome() {
   if (CLI_CANVASIGHT_HOME) return CLI_CANVASIGHT_HOME;
   const configured = process.env.CANVASIGHT_HOME;
-  return path2.resolve(typeof configured === "string" && configured.trim() ? configured : DEFAULT_CANVASIGHT_HOME);
+  return path3.resolve(typeof configured === "string" && configured.trim() ? configured : DEFAULT_CANVASIGHT_HOME);
 }
 function canvasightStatePath() {
-  return path2.join(canvasightHome(), "state.json");
+  return path3.join(canvasightHome(), "state.json");
 }
 function canvasightDaemonStatePath() {
-  return path2.join(canvasightHome(), "daemon.json");
+  return path3.join(canvasightHome(), "daemon.json");
 }
 function canvasightDaemonStartLockPath() {
-  return path2.join(canvasightHome(), "daemon-start.lock");
+  return path3.join(canvasightHome(), "daemon-start.lock");
 }
 function canvasightMcpLifecycleLogPath() {
-  return path2.join(canvasightHome(), "mcp-lifecycle.log");
+  return path3.join(canvasightHome(), "mcp-lifecycle.log");
 }
 function canvasightTemplatesPath() {
-  return path2.join(canvasightHome(), "templates.json");
+  return path3.join(canvasightHome(), "templates.json");
 }
 function canvasightPreferencesPath() {
-  return path2.join(canvasightHome(), "preferences.json");
+  return path3.join(canvasightHome(), "preferences.json");
 }
 function canvasightTemplateAssetsDir() {
-  return path2.join(canvasightHome(), "template-assets");
+  return path3.join(canvasightHome(), "template-assets");
 }
 function scatterDir(projectPath) {
-  return path2.join(projectPath, ".scatter");
+  return path3.join(projectPath, ".scatter");
 }
 function scatterPath(projectPath) {
-  return path2.join(scatterDir(projectPath), "scatter.json");
+  return path3.join(scatterDir(projectPath), "scatter.json");
 }
 function scatterRevisionStatePath(projectPath) {
-  return path2.join(scatterDir(projectPath), "revision-state.json");
+  return path3.join(scatterDir(projectPath), "revision-state.json");
 }
 function scatterAssetsDir(projectPath) {
-  return path2.join(scatterDir(projectPath), "assets");
+  return path3.join(scatterDir(projectPath), "assets");
 }
 function toRelativeProjectPath(projectPath, targetPath) {
-  return path2.relative(projectPath, targetPath).split(path2.sep).join("/");
+  return path3.relative(projectPath, targetPath).split(path3.sep).join("/");
 }
 function base64UrlEncode(value) {
   return Buffer.from(value, "utf8").toString("base64url");
@@ -19550,14 +19764,14 @@ function daemonSessionUrl(state, sessionIdValue) {
   return url2.toString();
 }
 function isScatterAssetPath(filePath) {
-  return filePath.includes("".concat(path2.sep, ".scatter").concat(path2.sep, "assets").concat(path2.sep));
+  return filePath.includes("".concat(path3.sep, ".scatter").concat(path3.sep, "assets").concat(path3.sep));
 }
 function isTemplateAssetPath(filePath) {
-  const root = "".concat(path2.resolve(canvasightTemplateAssetsDir())).concat(path2.sep);
-  return path2.resolve(filePath).startsWith(root);
+  const root = "".concat(path3.resolve(canvasightTemplateAssetsDir())).concat(path3.sep);
+  return path3.resolve(filePath).startsWith(root);
 }
 function safeFileName(name) {
-  const base = path2.basename(typeof name === "string" && name.trim() ? name : "attachment");
+  const base = path3.basename(typeof name === "string" && name.trim() ? name : "attachment");
   const sanitized = base.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").replace(/\s+/g, " ").trim();
   return sanitized.slice(0, 140) || "attachment";
 }
@@ -19567,7 +19781,7 @@ function exportFileStem(value) {
 }
 function uniqueAssetExportName(originalName, usedNames) {
   const safeName = safeFileName(originalName || "attachment");
-  const extension = path2.extname(safeName);
+  const extension = path3.extname(safeName);
   const stem = extension ? safeName.slice(0, -extension.length) : safeName;
   let candidate = safeName;
   let serial = 2;
@@ -19579,8 +19793,8 @@ function uniqueAssetExportName(originalName, usedNames) {
   return candidate;
 }
 function isPathInside(targetPath, parentPath) {
-  const relative = path2.relative(parentPath, targetPath);
-  return relative !== "" && !relative.startsWith("..".concat(path2.sep)) && relative !== ".." && !path2.isAbsolute(relative);
+  const relative = path3.relative(parentPath, targetPath);
+  return relative !== "" && !relative.startsWith("..".concat(path3.sep)) && relative !== ".." && !path3.isAbsolute(relative);
 }
 function archiveExportMarkdown(markdown, assetPaths, attachments) {
   let result = markdown;
@@ -19597,9 +19811,9 @@ function archiveExportMarkdown(markdown, assetPaths, attachments) {
 async function uniqueDownloadPath(directory, stem, extension) {
   for (let serial = 1; serial < 1e4; serial += 1) {
     const suffix = serial === 1 ? "" : "-".concat(serial);
-    const candidate = path2.join(directory, "".concat(stem).concat(suffix).concat(extension));
+    const candidate = path3.join(directory, "".concat(stem).concat(suffix).concat(extension));
     try {
-      await fsp2.access(candidate);
+      await fsp3.access(candidate);
     } catch (error51) {
       if (error51?.code === "ENOENT") return candidate;
       throw error51;
@@ -19612,26 +19826,26 @@ async function exportMarkdownToDownloads(session, input) {
   if (typeof input?.markdown !== "string") throw new HttpError(400, "markdown must be a string", "invalid_export_markdown");
   if (!Array.isArray(input?.attachments)) throw new HttpError(400, "attachments must be an array", "invalid_export_attachments");
   const projectPath = normalizeProjectPath(session.projectPath);
-  const assetsDirectory = path2.resolve(scatterAssetsDir(projectPath));
-  const templateAssetsDirectory = path2.resolve(canvasightTemplateAssetsDir());
+  const assetsDirectory = path3.resolve(scatterAssetsDir(projectPath));
+  const templateAssetsDirectory = path3.resolve(canvasightTemplateAssetsDir());
   const attachments = input.attachments.map(normalizeAttachment);
   const files = {};
   const usedAssetNames = /* @__PURE__ */ new Set();
   const assetPaths = /* @__PURE__ */ new Map();
   for (const attachment of attachments) {
-    const storedPath = path2.resolve(attachment.storedPath);
+    const storedPath = path3.resolve(attachment.storedPath);
     if (!attachment.storedPath || !isPathInside(storedPath, assetsDirectory) && !isPathInside(storedPath, templateAssetsDirectory)) {
       throw new HttpError(400, "Attachment is not a Canvasight project asset: ".concat(attachment.originalName), "invalid_export_attachment_path");
     }
     let stat;
     try {
-      stat = await fsp2.lstat(storedPath);
+      stat = await fsp3.lstat(storedPath);
     } catch {
       throw new HttpError(404, "Attachment is unavailable: ".concat(attachment.originalName), "export_attachment_missing");
     }
     if (!stat.isFile() || stat.isSymbolicLink()) throw new HttpError(400, "Attachment is not a regular file: ".concat(attachment.originalName), "invalid_export_attachment_path");
     const archivePath = "assets/".concat(uniqueAssetExportName(attachment.originalName, usedAssetNames));
-    files[archivePath] = await fsp2.readFile(storedPath);
+    files[archivePath] = await fsp3.readFile(storedPath);
     assetPaths.set(attachment.id, archivePath);
   }
   const stem = exportFileStem(typeof input?.title === "string" ? input.title : "scatter-prompt");
@@ -19639,24 +19853,24 @@ async function exportMarkdownToDownloads(session, input) {
   const extension = attachments.length ? ".zip" : ".md";
   if (attachments.length) files["".concat(stem, ".md")] = strToU8(markdown);
   const bytes = attachments.length ? zipSync(files) : Buffer.from(markdown, "utf8");
-  const downloadsDirectory = path2.resolve(process.env.CANVASIGHT_EXPORT_DIR || path2.join(os2.homedir(), "Downloads"));
-  await fsp2.mkdir(downloadsDirectory, { recursive: true });
+  const downloadsDirectory = path3.resolve(process.env.CANVASIGHT_EXPORT_DIR || path3.join(os2.homedir(), "Downloads"));
+  await fsp3.mkdir(downloadsDirectory, { recursive: true });
   const targetPath = await uniqueDownloadPath(downloadsDirectory, stem, extension);
-  const temporaryPath = path2.join(downloadsDirectory, ".".concat(path2.basename(targetPath), ".").concat(crypto3.randomUUID(), ".tmp"));
+  const temporaryPath = path3.join(downloadsDirectory, ".".concat(path3.basename(targetPath), ".").concat(crypto3.randomUUID(), ".tmp"));
   try {
-    await fsp2.writeFile(temporaryPath, bytes);
-    await fsp2.rename(temporaryPath, targetPath);
+    await fsp3.writeFile(temporaryPath, bytes);
+    await fsp3.rename(temporaryPath, targetPath);
   } catch (error51) {
-    await fsp2.rm(temporaryPath, { force: true }).catch(() => void 0);
+    await fsp3.rm(temporaryPath, { force: true }).catch(() => void 0);
     throw error51;
   }
   return {
-    fileName: path2.basename(targetPath),
+    fileName: path3.basename(targetPath),
     targetPath
   };
 }
 function extensionFromName(name) {
-  return path2.extname(name || "").toLowerCase();
+  return path3.extname(name || "").toLowerCase();
 }
 function mimeFromPath(filePath) {
   const ext = extensionFromName(filePath);
@@ -19746,7 +19960,7 @@ function emptyUserState() {
 }
 function normalizeRecentProject(value) {
   if (!isObject2(value) || typeof value.path !== "string" || !value.path.trim()) return null;
-  const projectPath = path2.resolve(value.path);
+  const projectPath = path3.resolve(value.path);
   return {
     name: typeof value.name === "string" && value.name.trim() ? value.name.trim() : projectNameFromPath(projectPath),
     path: projectPath,
@@ -19756,13 +19970,13 @@ function normalizeRecentProject(value) {
 }
 async function readUserState() {
   try {
-    const raw = await fsp2.readFile(canvasightStatePath(), "utf8");
+    const raw = await fsp3.readFile(canvasightStatePath(), "utf8");
     const parsed = JSON.parse(raw);
     const recentProjects2 = Array.isArray(parsed?.recentProjects) ? parsed.recentProjects.map(normalizeRecentProject).filter(Boolean) : [];
     return {
       version: 1,
       updatedAt: typeof parsed?.updatedAt === "string" && parsed.updatedAt ? parsed.updatedAt : nowIso(),
-      lastProjectPath: typeof parsed?.lastProjectPath === "string" && parsed.lastProjectPath.trim() ? path2.resolve(parsed.lastProjectPath) : recentProjects2[0]?.path || null,
+      lastProjectPath: typeof parsed?.lastProjectPath === "string" && parsed.lastProjectPath.trim() ? path3.resolve(parsed.lastProjectPath) : recentProjects2[0]?.path || null,
       recentProjects: recentProjects2
     };
   } catch (error51) {
@@ -19778,8 +19992,8 @@ async function writeUserState(state) {
     lastProjectPath: normalizedRecentProjects[0]?.path || null,
     recentProjects: normalizedRecentProjects
   };
-  await fsp2.mkdir(canvasightHome(), { recursive: true });
-  await fsp2.writeFile(canvasightStatePath(), "".concat(JSON.stringify(normalizedState, null, 2), "\n"), "utf8");
+  await fsp3.mkdir(canvasightHome(), { recursive: true });
+  await fsp3.writeFile(canvasightStatePath(), "".concat(JSON.stringify(normalizedState, null, 2), "\n"), "utf8");
   return normalizedState;
 }
 function defaultPreferences() {
@@ -19794,7 +20008,7 @@ function normalizePreferences(value) {
 }
 async function readPreferences() {
   try {
-    const raw = await fsp2.readFile(canvasightPreferencesPath(), "utf8");
+    const raw = await fsp3.readFile(canvasightPreferencesPath(), "utf8");
     return normalizePreferences(JSON.parse(raw));
   } catch (error51) {
     if (error51?.code === "ENOENT" || error51 instanceof SyntaxError) return defaultPreferences();
@@ -19803,14 +20017,14 @@ async function readPreferences() {
 }
 async function writePreferences(value) {
   const preferences = normalizePreferences(value);
-  await fsp2.mkdir(canvasightHome(), { recursive: true });
+  await fsp3.mkdir(canvasightHome(), { recursive: true });
   const targetPath = canvasightPreferencesPath();
   const temporaryPath = "".concat(targetPath, ".").concat(process.pid, ".").concat(crypto3.randomBytes(4).toString("hex"), ".tmp");
   try {
-    await fsp2.writeFile(temporaryPath, "".concat(JSON.stringify(preferences, null, 2), "\n"), "utf8");
-    await fsp2.rename(temporaryPath, targetPath);
+    await fsp3.writeFile(temporaryPath, "".concat(JSON.stringify(preferences, null, 2), "\n"), "utf8");
+    await fsp3.rename(temporaryPath, targetPath);
   } catch (error51) {
-    await fsp2.rm(temporaryPath, { force: true }).catch(() => void 0);
+    await fsp3.rm(temporaryPath, { force: true }).catch(() => void 0);
     throw error51;
   }
   return preferences;
@@ -19830,22 +20044,22 @@ function normalizeNodeTemplate(value) {
 }
 async function copyTemplateAttachments(attachments) {
   if (!Array.isArray(attachments) || attachments.length === 0) return [];
-  await fsp2.mkdir(canvasightTemplateAssetsDir(), { recursive: true });
+  await fsp3.mkdir(canvasightTemplateAssetsDir(), { recursive: true });
   const copied = [];
   for (const value of attachments) {
     const attachment = normalizeAttachment(value);
-    const sourcePath = typeof value?.storedPath === "string" && value.storedPath ? path2.resolve(value.storedPath) : "";
+    const sourcePath = typeof value?.storedPath === "string" && value.storedPath ? path3.resolve(value.storedPath) : "";
     if (!sourcePath) continue;
     let bytes;
     try {
-      bytes = await fsp2.readFile(sourcePath);
+      bytes = await fsp3.readFile(sourcePath);
     } catch {
       continue;
     }
     const originalName = safeFileName(attachment.originalName);
     const uniqueName = "".concat(Date.now(), "-").concat(crypto3.randomBytes(4).toString("hex"), "-").concat(originalName);
-    const storedPath = path2.join(canvasightTemplateAssetsDir(), uniqueName);
-    await fsp2.writeFile(storedPath, bytes);
+    const storedPath = path3.join(canvasightTemplateAssetsDir(), uniqueName);
+    await fsp3.writeFile(storedPath, bytes);
     copied.push({
       ...attachment,
       id: crypto3.randomUUID(),
@@ -19861,7 +20075,7 @@ async function copyTemplateAttachments(attachments) {
 }
 async function readNodeTemplates() {
   try {
-    const raw = await fsp2.readFile(canvasightTemplatesPath(), "utf8");
+    const raw = await fsp3.readFile(canvasightTemplatesPath(), "utf8");
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.map(normalizeNodeTemplate).filter(Boolean);
@@ -19872,8 +20086,8 @@ async function readNodeTemplates() {
 }
 async function writeNodeTemplates(templates) {
   const normalized = Array.isArray(templates) ? templates.map(normalizeNodeTemplate).filter(Boolean) : [];
-  await fsp2.mkdir(canvasightHome(), { recursive: true });
-  await fsp2.writeFile(canvasightTemplatesPath(), "".concat(JSON.stringify(normalized, null, 2), "\n"), "utf8");
+  await fsp3.mkdir(canvasightHome(), { recursive: true });
+  await fsp3.writeFile(canvasightTemplatesPath(), "".concat(JSON.stringify(normalized, null, 2), "\n"), "utf8");
   return normalized;
 }
 async function createNodeTemplate(input, options = {}) {
@@ -19902,10 +20116,10 @@ async function deleteTemplateAssets(template) {
   if (!template || !Array.isArray(template.attachments)) return;
   await Promise.all(
     template.attachments.map(async (attachment) => {
-      const storedPath = typeof attachment.storedPath === "string" ? path2.resolve(attachment.storedPath) : "";
+      const storedPath = typeof attachment.storedPath === "string" ? path3.resolve(attachment.storedPath) : "";
       if (!storedPath || !isTemplateAssetPath(storedPath)) return;
       try {
-        await fsp2.unlink(storedPath);
+        await fsp3.unlink(storedPath);
       } catch {
       }
     })
@@ -19977,7 +20191,7 @@ function normalizeDaemonState(value) {
 }
 async function readDaemonState() {
   try {
-    const raw = await fsp2.readFile(canvasightDaemonStatePath(), "utf8");
+    const raw = await fsp3.readFile(canvasightDaemonStatePath(), "utf8");
     return normalizeDaemonState(JSON.parse(raw));
   } catch (error51) {
     if (error51?.code === "ENOENT" || error51 instanceof SyntaxError) return null;
@@ -19996,12 +20210,12 @@ function readDaemonStateSync() {
 async function writeDaemonState(state) {
   const normalized = normalizeDaemonState(state);
   if (!normalized) throw new Error("Invalid Canvasight daemon state");
-  await fsp2.mkdir(canvasightHome(), { recursive: true });
-  await fsp2.writeFile(canvasightDaemonStatePath(), "".concat(JSON.stringify(normalized, null, 2), "\n"), "utf8");
+  await fsp3.mkdir(canvasightHome(), { recursive: true });
+  await fsp3.writeFile(canvasightDaemonStatePath(), "".concat(JSON.stringify(normalized, null, 2), "\n"), "utf8");
   return normalized;
 }
 async function removeDaemonState() {
-  await fsp2.rm(canvasightDaemonStatePath(), { force: true });
+  await fsp3.rm(canvasightDaemonStatePath(), { force: true });
 }
 async function removeOwnedDaemonState() {
   const state = await readDaemonState();
@@ -20088,14 +20302,14 @@ async function canvasightDaemonPidsForPluginRoot() {
     }).filter((entry) => {
       if (!entry || entry.pid === process.pid) return false;
       if (!entry.command.includes("mcp/server.mjs") || !entry.command.includes("--daemon")) return false;
-      const currentScript = path2.join(pluginRoot, "mcp", "server.mjs");
+      const currentScript = path3.join(pluginRoot, "mcp", "server.mjs");
       const isCurrentCheckout = entry.command.includes(currentScript);
       const isCanvasightCache = /\/\.codex\/plugins\/cache\/canvasight-local\/canvasight\/[^/]+\/mcp\/server\.mjs/.test(entry.command);
       const isCanvasightPluginCheckout = /\/plugins\/canvasight\/mcp\/server\.mjs/.test(entry.command);
       if (!isCurrentCheckout && !isCanvasightCache && !isCanvasightPluginCheckout) return false;
       const homeArg = "--canvasight-home=".concat(canvasightHome());
       if (entry.command.includes(homeArg)) return true;
-      return canvasightHome() === path2.resolve(DEFAULT_CANVASIGHT_HOME) && !entry.command.includes("--canvasight-home=");
+      return canvasightHome() === path3.resolve(DEFAULT_CANVASIGHT_HOME) && !entry.command.includes("--canvasight-home=");
     }).map((entry) => entry.pid);
   } catch {
     return [];
@@ -20256,7 +20470,7 @@ async function spawnDaemonWithNodeFallback(token) {
 }
 async function readDaemonStartLock() {
   try {
-    const raw = await fsp2.readFile(canvasightDaemonStartLockPath(), "utf8");
+    const raw = await fsp3.readFile(canvasightDaemonStartLockPath(), "utf8");
     return JSON.parse(raw);
   } catch (error51) {
     if (error51?.code === "ENOENT" || error51 instanceof SyntaxError) return null;
@@ -20264,12 +20478,12 @@ async function readDaemonStartLock() {
   }
 }
 async function acquireDaemonStartLock() {
-  await fsp2.mkdir(canvasightHome(), { recursive: true });
+  await fsp3.mkdir(canvasightHome(), { recursive: true });
   const deadline = Date.now() + DAEMON_START_LOCK_WAIT_MS;
   while (Date.now() < deadline) {
     const token = crypto3.randomBytes(12).toString("base64url");
     try {
-      await fsp2.writeFile(
+      await fsp3.writeFile(
         canvasightDaemonStartLockPath(),
         "".concat(JSON.stringify({ pid: process.pid, token, serverVersion: SERVER_VERSION, pluginRoot, createdAt: nowIso() }), "\n"),
         { encoding: "utf8", flag: "wx" }
@@ -20285,7 +20499,7 @@ async function acquireDaemonStartLock() {
     let unreadableLockAgeMs = null;
     if (!lock) {
       try {
-        const stat = await fsp2.stat(canvasightDaemonStartLockPath());
+        const stat = await fsp3.stat(canvasightDaemonStartLockPath());
         unreadableLockAgeMs = Math.max(0, Date.now() - stat.mtimeMs);
       } catch (error51) {
         if (error51?.code !== "ENOENT") throw error51;
@@ -20293,7 +20507,7 @@ async function acquireDaemonStartLock() {
     }
     const stale = lock ? !processIsAlive(Number(lock.pid)) || Number.isFinite(createdAt) && Date.now() - createdAt >= DAEMON_START_LOCK_STALE_MS : unreadableLockAgeMs !== null && unreadableLockAgeMs >= DAEMON_START_LOCK_UNREADABLE_STALE_MS;
     if (stale) {
-      await fsp2.rm(canvasightDaemonStartLockPath(), { force: true });
+      await fsp3.rm(canvasightDaemonStartLockPath(), { force: true });
       continue;
     }
     await sleep(100);
@@ -20303,7 +20517,7 @@ async function acquireDaemonStartLock() {
 async function releaseDaemonStartLock(lock) {
   if (!lock?.acquired) return;
   const current = await readDaemonStartLock();
-  if (current?.token === lock.token) await fsp2.rm(canvasightDaemonStartLockPath(), { force: true });
+  if (current?.token === lock.token) await fsp3.rm(canvasightDaemonStartLockPath(), { force: true });
 }
 async function ensureDaemonServer() {
   const initialState = await readDaemonState();
@@ -20376,7 +20590,7 @@ async function stopDaemonFromState() {
 }
 async function rememberProject(projectPath, project) {
   if (typeof projectPath !== "string" || !projectPath.trim()) return null;
-  const resolvedProjectPath = path2.resolve(projectPath);
+  const resolvedProjectPath = path3.resolve(projectPath);
   const state = await readUserState();
   const now = nowIso();
   const entry = {
@@ -20559,14 +20773,14 @@ function normalizeScatterDocument(value, projectPath) {
   };
 }
 async function ensureScatterLayout(projectPath) {
-  await fsp2.mkdir(projectPath, { recursive: true });
-  await fsp2.mkdir(scatterAssetsDir(projectPath), { recursive: true });
+  await fsp3.mkdir(projectPath, { recursive: true });
+  await fsp3.mkdir(scatterAssetsDir(projectPath), { recursive: true });
 }
 async function readScatterDocument(projectPath) {
   await ensureScatterLayout(projectPath);
   const target = scatterPath(projectPath);
   try {
-    const raw = await fsp2.readFile(target, "utf8");
+    const raw = await fsp3.readFile(target, "utf8");
     const document2 = normalizeScatterDocument(JSON.parse(raw), projectPath);
     await ensureProjectRevisionState(projectPath, document2);
     return document2;
@@ -20587,13 +20801,13 @@ async function writeScatterDocument(projectPath, document2) {
   await ensureScatterLayout(projectPath);
   const normalized = normalizeScatterDocument(document2, projectPath);
   if (normalized.version === 2) {
-    const backupPath = path2.join(scatterDir(projectPath), "scatter.v1.backup.json");
+    const backupPath = path3.join(scatterDir(projectPath), "scatter.v1.backup.json");
     try {
-      await fsp2.access(backupPath);
+      await fsp3.access(backupPath);
     } catch (error51) {
       if (error51?.code !== "ENOENT") throw error51;
       try {
-        const current = JSON.parse(await fsp2.readFile(scatterPath(projectPath), "utf8"));
+        const current = JSON.parse(await fsp3.readFile(scatterPath(projectPath), "utf8"));
         if (current?.version === 1) await writeJsonAtomic(backupPath, current);
       } catch (readError) {
         if (readError?.code !== "ENOENT" && !(readError instanceof SyntaxError)) throw readError;
@@ -20604,12 +20818,12 @@ async function writeScatterDocument(projectPath, document2) {
   return normalized;
 }
 function workflowPath(projectPath) {
-  return path2.join(scatterDir(projectPath), "workflow.json");
+  return path3.join(scatterDir(projectPath), "workflow.json");
 }
 async function readWorkflow(filePath) {
   try {
-    const workflow = JSON.parse(await fsp2.readFile(filePath, "utf8"));
-    if (workflow?.version !== 1 || !Array.isArray(workflow.features) || !Array.isArray(workflow.issues) || !Array.isArray(workflow.tickets) || !Array.isArray(workflow.receipts)) {
+    const workflow = JSON.parse(await fsp3.readFile(filePath, "utf8"));
+    if (workflow?.version !== 1 || !Array.isArray(workflow.features) || !Array.isArray(workflow.issues) || !Array.isArray(workflow.tickets) || !Array.isArray(workflow.receipts) || ["assets", "groups"].some((field) => workflow[field] !== void 0 && !Array.isArray(workflow[field]))) {
       throw new WorkflowError(500, "Canvasight workflow data is unreadable.", "invalid_workflow_store");
     }
     return workflow;
@@ -20618,19 +20832,34 @@ async function readWorkflow(filePath) {
     return { version: 1, revision: 0, features: [], issues: [], tickets: [], receipts: [] };
   }
 }
+function publicWorkflowSnapshot(workflow) {
+  const snapshot = workflowSnapshot(workflow);
+  return { ...snapshot, assets: snapshot.assets.map((asset) => ({ ...asset, attachment: normalizeAttachment(asset.attachment) })) };
+}
+var normalizeWorkflowAssetChange = createWorkflowAssetNormalizer({ HttpError, isPathInside, normalizeManagedGraphAsset, scatterAssetsDir, toRelativeProjectPath });
 async function mutateProjectWorkflow(projectPath, change, assertBoundProject) {
   return withProjectWriteLock(projectPath, async () => {
     const workflow = await readWorkflow(workflowPath(projectPath));
     assertBoundProject?.();
-    if (updateWorkflow(workflow, change)) {
+    if (change?.expectedRevision !== void 0) {
+      if (!Number.isSafeInteger(change.expectedRevision) || change.expectedRevision < 0) {
+        throw new HttpError(400, "expectedRevision must be a non-negative integer", "invalid_workflow_revision");
+      }
+      if (change.expectedRevision !== workflow.revision) {
+        throw new HttpError(409, "Canvasight workflow changed in another window. Reload and try again.", "workflow_revision_changed");
+      }
+    }
+    const safeChange = await normalizeWorkflowAssetChange(projectPath, change);
+    assertBoundProject?.();
+    if (updateWorkflow(workflow, safeChange)) {
       workflow.revision += 1;
       await writeJsonAtomic(workflowPath(projectPath), workflow);
     }
-    return workflowSnapshot(workflow);
+    return publicWorkflowSnapshot(workflow);
   });
 }
 function assertWorkflowProject(session, requestedPath) {
-  if (requestedPath !== void 0 && (typeof requestedPath !== "string" || !requestedPath.trim() || path2.resolve(requestedPath) !== session.projectPath)) {
+  if (requestedPath !== void 0 && (typeof requestedPath !== "string" || !requestedPath.trim() || path3.resolve(requestedPath) !== session.projectPath)) {
     throw new HttpError(409, "Canvasight session project changed. Reload the project before continuing.", "workflow_project_changed");
   }
 }
@@ -20650,13 +20879,13 @@ function documentFingerprint(document2) {
   return crypto3.createHash("sha256").update(serialized).digest("hex");
 }
 async function writeJsonAtomic(targetPath, value) {
-  await fsp2.mkdir(path2.dirname(targetPath), { recursive: true });
-  const temporaryPath = path2.join(path2.dirname(targetPath), ".".concat(path2.basename(targetPath), ".").concat(process.pid, ".").concat(crypto3.randomUUID(), ".tmp"));
+  await fsp3.mkdir(path3.dirname(targetPath), { recursive: true });
+  const temporaryPath = path3.join(path3.dirname(targetPath), ".".concat(path3.basename(targetPath), ".").concat(process.pid, ".").concat(crypto3.randomUUID(), ".tmp"));
   try {
-    await fsp2.writeFile(temporaryPath, "".concat(JSON.stringify(value, null, 2), "\n"), "utf8");
-    await fsp2.rename(temporaryPath, targetPath);
+    await fsp3.writeFile(temporaryPath, "".concat(JSON.stringify(value, null, 2), "\n"), "utf8");
+    await fsp3.rename(temporaryPath, targetPath);
   } catch (error51) {
-    await fsp2.rm(temporaryPath, { force: true }).catch(() => void 0);
+    await fsp3.rm(temporaryPath, { force: true }).catch(() => void 0);
     throw error51;
   }
 }
@@ -20682,7 +20911,7 @@ async function ensureProjectRevisionState(projectPath, document2) {
   }
   let state;
   try {
-    state = normalizeRevisionState(JSON.parse(await fsp2.readFile(scatterRevisionStatePath(projectPath), "utf8")));
+    state = normalizeRevisionState(JSON.parse(await fsp3.readFile(scatterRevisionStatePath(projectPath), "utf8")));
   } catch (error51) {
     if (error51?.code !== "ENOENT" && !(error51 instanceof SyntaxError)) throw error51;
     state = normalizeRevisionState(null);
@@ -21013,7 +21242,7 @@ function graphHasGuidanceNode(rawNodes, guidanceFile) {
   });
 }
 function projectGuidanceFileStatus(projectPath, guidanceFile) {
-  const existingPath = guidanceFile.candidates.map((candidate) => path2.join(projectPath, candidate)).find((candidate) => fs2.existsSync(candidate));
+  const existingPath = guidanceFile.candidates.map((candidate) => path3.join(projectPath, candidate)).find((candidate) => fs2.existsSync(candidate));
   if (!existingPath) return "missing";
   if (guidanceFile.canonicalName !== "AGENTS.md") return "present";
   try {
@@ -21326,8 +21555,8 @@ async function prepareGraphTemplateAssets(args, templates, projectPath) {
   if (selectedTemplateIds.size === 0) {
     return { templates, pendingAssetPaths: /* @__PURE__ */ new Set(), entries: [] };
   }
-  const assetsRoot = path2.resolve(scatterAssetsDir(projectPath));
-  const templateAssetsRoot = path2.resolve(canvasightTemplateAssetsDir());
+  const assetsRoot = path3.resolve(scatterAssetsDir(projectPath));
+  const templateAssetsRoot = path3.resolve(canvasightTemplateAssetsDir());
   const pendingAssetPaths = /* @__PURE__ */ new Set();
   const entries = [];
   const preparedTemplates = [];
@@ -21339,14 +21568,14 @@ async function prepareGraphTemplateAssets(args, templates, projectPath) {
     const attachments = [];
     for (const value of template.attachments) {
       const attachment = normalizeAttachment(value);
-      const sourceCandidate = typeof value?.storedPath === "string" && value.storedPath.trim() ? value.storedPath.trim() : typeof value?.relativePath === "string" && value.relativePath.trim() ? path2.resolve(canvasightHome(), value.relativePath.trim()) : "";
-      const sourcePath = path2.resolve(sourceCandidate || ".");
+      const sourceCandidate = typeof value?.storedPath === "string" && value.storedPath.trim() ? value.storedPath.trim() : typeof value?.relativePath === "string" && value.relativePath.trim() ? path3.resolve(canvasightHome(), value.relativePath.trim()) : "";
+      const sourcePath = path3.resolve(sourceCandidate || ".");
       if (!sourceCandidate || !isPathInside(sourcePath, templateAssetsRoot)) {
         throw new HttpError(400, "Template attachment is not a Canvasight template asset: ".concat(attachment.originalName), "invalid_template_asset_path");
       }
       let stat;
       try {
-        stat = await fsp2.lstat(sourcePath);
+        stat = await fsp3.lstat(sourcePath);
       } catch {
         throw new HttpError(400, "Template attachment is unavailable: ".concat(attachment.originalName), "template_asset_unavailable");
       }
@@ -21355,7 +21584,7 @@ async function prepareGraphTemplateAssets(args, templates, projectPath) {
       }
       const originalName = safeFileName(attachment.originalName);
       const uniqueName = "".concat(Date.now(), "-").concat(crypto3.randomBytes(4).toString("hex"), "-").concat(originalName);
-      const storedPath = path2.join(assetsRoot, uniqueName);
+      const storedPath = path3.join(assetsRoot, uniqueName);
       const mime = normalizedAttachmentMime(originalName, attachment.mime);
       const prepared = normalizeAttachment({
         ...attachment,
@@ -21369,58 +21598,58 @@ async function prepareGraphTemplateAssets(args, templates, projectPath) {
         createdAt: nowIso()
       });
       attachments.push(prepared);
-      pendingAssetPaths.add(path2.resolve(storedPath));
-      entries.push({ sourcePath, storedPath: path2.resolve(storedPath) });
+      pendingAssetPaths.add(path3.resolve(storedPath));
+      entries.push({ sourcePath, storedPath: path3.resolve(storedPath) });
     }
     preparedTemplates.push({ ...template, attachments });
   }
   return { templates: preparedTemplates, pendingAssetPaths, entries };
 }
 async function commitPreparedGraphAssets(entries, referencedPaths) {
-  const selected = entries.filter((entry) => referencedPaths.has(path2.resolve(entry.storedPath)));
+  const selected = entries.filter((entry) => referencedPaths.has(path3.resolve(entry.storedPath)));
   const committedPaths = [];
   try {
     for (const entry of selected) {
-      const stat = await fsp2.lstat(entry.sourcePath);
+      const stat = await fsp3.lstat(entry.sourcePath);
       if (!stat.isFile() || stat.isSymbolicLink()) {
-        throw new HttpError(400, "Template attachment must remain a regular file: ".concat(path2.basename(entry.sourcePath)), "invalid_template_asset_file");
+        throw new HttpError(400, "Template attachment must remain a regular file: ".concat(path3.basename(entry.sourcePath)), "invalid_template_asset_file");
       }
-      await fsp2.mkdir(path2.dirname(entry.storedPath), { recursive: true });
+      await fsp3.mkdir(path3.dirname(entry.storedPath), { recursive: true });
       const temporaryPath = "".concat(entry.storedPath, ".").concat(process.pid, ".").concat(crypto3.randomBytes(4).toString("hex"), ".tmp");
       try {
-        await fsp2.copyFile(entry.sourcePath, temporaryPath, fs2.constants.COPYFILE_EXCL);
-        await fsp2.rename(temporaryPath, entry.storedPath);
+        await fsp3.copyFile(entry.sourcePath, temporaryPath, fs2.constants.COPYFILE_EXCL);
+        await fsp3.rename(temporaryPath, entry.storedPath);
       } catch (error51) {
-        await fsp2.rm(temporaryPath, { force: true }).catch(() => void 0);
+        await fsp3.rm(temporaryPath, { force: true }).catch(() => void 0);
         throw error51;
       }
       committedPaths.push(entry.storedPath);
     }
     return committedPaths;
   } catch (error51) {
-    await Promise.all(committedPaths.map((storedPath) => fsp2.rm(storedPath, { force: true }).catch(() => void 0)));
+    await Promise.all(committedPaths.map((storedPath) => fsp3.rm(storedPath, { force: true }).catch(() => void 0)));
     throw error51;
   }
 }
 function referencedPreparedAssetPaths(pages, pendingAssetPaths) {
   return new Set(
-    pages.flatMap((page) => page.nodes).filter((node) => node.type === "asset").map((node) => path2.resolve(node.data?.asset?.storedPath || ".")).filter((storedPath) => pendingAssetPaths.has(storedPath))
+    pages.flatMap((page) => page.nodes).filter((node) => node.type === "asset").map((node) => path3.resolve(node.data?.asset?.storedPath || ".")).filter((storedPath) => pendingAssetPaths.has(storedPath))
   );
 }
 function normalizeManagedGraphAsset(value, projectPath, fieldPath, pendingAssetPaths = /* @__PURE__ */ new Set()) {
   if (!isObject2(value)) throw new HttpError(400, "".concat(fieldPath, " must reference a managed project asset"));
-  const assetsRoot = path2.resolve(scatterAssetsDir(projectPath));
+  const assetsRoot = path3.resolve(scatterAssetsDir(projectPath));
   const relativePath = typeof value.relativePath === "string" ? value.relativePath.trim() : "";
-  const candidatePath = typeof value.storedPath === "string" && value.storedPath.trim() ? value.storedPath.trim() : relativePath ? path2.resolve(projectPath, relativePath) : "";
-  const storedPath = path2.resolve(candidatePath || ".");
+  const candidatePath = typeof value.storedPath === "string" && value.storedPath.trim() ? value.storedPath.trim() : relativePath ? path3.resolve(projectPath, relativePath) : "";
+  const storedPath = path3.resolve(candidatePath || ".");
   if (!candidatePath || !isPathInside(storedPath, assetsRoot)) {
     throw new HttpError(400, "".concat(fieldPath, " must reference a managed project asset"));
   }
   const asset = normalizeAttachment({
     ...value,
     storedPath,
-    relativePath: relativePath || path2.relative(projectPath, storedPath),
-    originalName: typeof value.originalName === "string" && value.originalName.trim() ? value.originalName.trim() : path2.basename(storedPath),
+    relativePath: relativePath || path3.relative(projectPath, storedPath),
+    originalName: typeof value.originalName === "string" && value.originalName.trim() ? value.originalName.trim() : path3.basename(storedPath),
     fileUrl: assetUrlForPath(storedPath)
   });
   if (!pendingAssetPaths.has(storedPath)) {
@@ -22468,7 +22697,7 @@ function validateGraphCandidate(page, args, projectPath, options = {}) {
   };
 }
 function graphContextProjectKey(projectPath) {
-  return path2.resolve(projectPath);
+  return path3.resolve(projectPath);
 }
 function rememberGraphContext(projectPath, document2, revisionState) {
   const projectKey = graphContextProjectKey(projectPath);
@@ -22837,7 +23066,7 @@ async function writeScatterGraph(projectPath, args) {
         edges: activePage.edges
       });
     } catch (error51) {
-      await Promise.all(committedGraphAssetPaths.map((storedPath) => fsp2.rm(storedPath, { force: true }).catch(() => void 0)));
+      await Promise.all(committedGraphAssetPaths.map((storedPath) => fsp3.rm(storedPath, { force: true }).catch(() => void 0)));
       throw error51;
     }
     const documentRevision = currentRevision + 1;
@@ -22886,12 +23115,12 @@ async function openProject(projectPath) {
   };
 }
 function safeGraphContextAssetRelativePath(value, projectPath) {
-  const assetsRoot = path2.resolve(scatterAssetsDir(projectPath));
-  const storedPath = typeof value?.storedPath === "string" && value.storedPath.trim() ? path2.resolve(value.storedPath.trim()) : "";
+  const assetsRoot = path3.resolve(scatterAssetsDir(projectPath));
+  const storedPath = typeof value?.storedPath === "string" && value.storedPath.trim() ? path3.resolve(value.storedPath.trim()) : "";
   if (storedPath && isPathInside(storedPath, assetsRoot)) return toRelativeProjectPath(projectPath, storedPath);
   const relativePath = typeof value?.relativePath === "string" ? value.relativePath.trim() : "";
-  if (!relativePath || path2.isAbsolute(relativePath)) return "";
-  const resolvedPath = path2.resolve(projectPath, relativePath);
+  if (!relativePath || path3.isAbsolute(relativePath)) return "";
+  const resolvedPath = path3.resolve(projectPath, relativePath);
   return isPathInside(resolvedPath, assetsRoot) ? toRelativeProjectPath(projectPath, resolvedPath) : "";
 }
 function summarizeGraphContextNode(node, projectPath) {
@@ -23321,7 +23550,7 @@ function claimRevisionPollLease(session, identity, evidence = {}) {
   const expiresAt = now + REVISION_POLL_LEASE_MS;
   revisionPollLeases.set(context.key, {
     owner: context.owner,
-    projectPath: path2.resolve(session.projectPath),
+    projectPath: path3.resolve(session.projectPath),
     threadId: context.threadId,
     expiresAt
   });
@@ -23427,7 +23656,7 @@ function claimPresentationRecovery(session, identity) {
   const cooldownExpiresAt = now + PRESENTATION_RECOVERY_COOLDOWN_MS;
   presentationRecoveryLeases.set(key, {
     owner,
-    projectPath: path2.resolve(session.projectPath),
+    projectPath: path3.resolve(session.projectPath),
     threadId,
     bindingIssuedAt: attempt.bindingIssuedAt,
     leaseExpiresAt,
@@ -23449,11 +23678,11 @@ function claimPresentationRecovery(session, identity) {
   };
 }
 function projectThreadClaimKey(projectPath) {
-  return path2.resolve(projectPath);
+  return path3.resolve(projectPath);
 }
 function sessionsForProject(projectPath) {
-  const resolved = path2.resolve(projectPath);
-  return Array.from(sessions.values()).filter((session) => path2.resolve(session.projectPath) === resolved);
+  const resolved = path3.resolve(projectPath);
+  return Array.from(sessions.values()).filter((session) => path3.resolve(session.projectPath) === resolved);
 }
 function sessionSortTime(session) {
   return Date.parse(session.threadClaimedAt || session.createdAt || "") || 0;
@@ -23477,7 +23706,7 @@ function resolvedThreadClaim(projectPath) {
   const claim = projectThreadClaims.get(projectThreadClaimKey(projectPath));
   if (claim) {
     const session = sessions.get(claim.sessionId);
-    if (session && path2.resolve(session.projectPath) === path2.resolve(projectPath) && session.codexThreadId === claim.threadId) {
+    if (session && path3.resolve(session.projectPath) === path3.resolve(projectPath) && session.codexThreadId === claim.threadId) {
       return {
         claim,
         session
@@ -23503,7 +23732,7 @@ async function claimThreadForProject({ projectPath, sessionId: sessionId2, langu
   }
   let targetSession = sessionId2 ? getSession(sessionId2) : null;
   const resolvedProjectPath = optionalProjectPath(projectPath) || targetSession?.projectPath || await resolveSessionProjectPath(null, resolvedThreadId, { requireThreadProject: Boolean(resolvedThreadId) });
-  if (targetSession && path2.resolve(targetSession.projectPath) !== path2.resolve(resolvedProjectPath)) {
+  if (targetSession && path3.resolve(targetSession.projectPath) !== path3.resolve(resolvedProjectPath)) {
     targetSession = null;
   }
   const projectSessions = sessionsForProject(resolvedProjectPath);
@@ -23518,7 +23747,7 @@ async function claimThreadForProject({ projectPath, sessionId: sessionId2, langu
   }
   const claimedSessionIds = [];
   for (const session of projectSessions) {
-    if (path2.resolve(session.projectPath) !== path2.resolve(resolvedProjectPath)) continue;
+    if (path3.resolve(session.projectPath) !== path3.resolve(resolvedProjectPath)) continue;
     rememberThreadClaim(session, resolvedThreadId);
     claimedSessionIds.push(session.id);
   }
@@ -23561,7 +23790,7 @@ function disabledAgentTeamAgentsMdResult(projectPath, reason) {
   return {
     status: "skipped",
     reason,
-    path: projectPath ? path2.join(projectPath, "AGENTS.md") : null
+    path: projectPath ? path3.join(projectPath, "AGENTS.md") : null
   };
 }
 function agentTeamTimestamp() {
@@ -23588,33 +23817,33 @@ function initialAgentTeamRoster(agentTeam) {
   return "# Canvasight Agent Team Roster\n\nThis registry stores role-seat runtime mappings. Issue reports remain authoritative for issue ownership.\n\n```yaml\nschema_version: 1\nroles:\n".concat(roles.join("\n"), "\n```\n");
 }
 async function ensureAgentTeamRoster(projectPath, agentTeam, agentsMd) {
-  const rosterPath = path2.join(projectPath, "ROSTER.md");
+  const rosterPath = path3.join(projectPath, "ROSTER.md");
   if (!agentTeam.enabled) return { status: "skipped", reason: "agent_team_disabled", path: rosterPath };
   if (agentsMd.status === "skipped" || agentsMd.status === "failed") {
     return { status: "skipped", reason: "agents_md_unavailable", path: rosterPath };
   }
   try {
-    await fsp2.access(rosterPath);
+    await fsp3.access(rosterPath);
     return { status: "unchanged", reason: "existing_roster", path: rosterPath };
   } catch (error51) {
     if (error51?.code !== "ENOENT") return { status: "failed", reason: "read_failed", path: rosterPath, error: error51?.message || String(error51) };
   }
   try {
-    await fsp2.writeFile(rosterPath, initialAgentTeamRoster(agentTeam), "utf8");
+    await fsp3.writeFile(rosterPath, initialAgentTeamRoster(agentTeam), "utf8");
     return { status: "created", reason: "missing_roster", path: rosterPath };
   } catch (error51) {
     return { status: "failed", reason: "write_failed", path: rosterPath, error: error51?.message || String(error51) };
   }
 }
 async function ensureAgentTeamAgentsMd(projectPath, agentTeam) {
-  const agentsPath = path2.join(projectPath, "AGENTS.md");
+  const agentsPath = path3.join(projectPath, "AGENTS.md");
   if (!agentTeam.enabled) return disabledAgentTeamAgentsMdResult(projectPath, "agent_team_disabled");
   try {
-    await fsp2.mkdir(projectPath, { recursive: true });
+    await fsp3.mkdir(projectPath, { recursive: true });
     let existing = "";
     let existed = true;
     try {
-      existing = await fsp2.readFile(agentsPath, "utf8");
+      existing = await fsp3.readFile(agentsPath, "utf8");
     } catch (error51) {
       if (error51?.code !== "ENOENT") throw error51;
       existed = false;
@@ -23633,7 +23862,7 @@ async function ensureAgentTeamAgentsMd(projectPath, agentTeam) {
       const after = existing.slice(endIndex + AGENT_TEAM_AGENTS_MD_END.length).replace(/^\s*/, "");
       const next2 = [before, AGENT_TEAM_AGENTS_MD_BLOCK, after].filter(Boolean).join("\n\n") + "\n";
       if (next2 !== existing) {
-        await fsp2.writeFile(agentsPath, next2, "utf8");
+        await fsp3.writeFile(agentsPath, next2, "utf8");
         return {
           status: "updated",
           reason: "managed_block_refreshed",
@@ -23647,7 +23876,7 @@ async function ensureAgentTeamAgentsMd(projectPath, agentTeam) {
       };
     }
     const next = existed && existing.trim() ? "".concat(existing.replace(/\s*$/, ""), "\n\n").concat(AGENT_TEAM_AGENTS_MD_BLOCK, "\n") : "".concat(AGENT_TEAM_AGENTS_MD_BLOCK, "\n");
-    await fsp2.writeFile(agentsPath, next, "utf8");
+    await fsp3.writeFile(agentsPath, next, "utf8");
     return {
       status: existed ? "appended" : "created",
       reason: existed ? "missing_managed_block" : "missing_agents_md",
@@ -23664,7 +23893,7 @@ async function ensureAgentTeamAgentsMd(projectPath, agentTeam) {
 }
 function normalizeRunPayload(session, value) {
   const payload = isObject2(value) ? value : {};
-  const projectPath = typeof payload.projectPath === "string" && payload.projectPath ? path2.resolve(payload.projectPath) : session.projectPath;
+  const projectPath = typeof payload.projectPath === "string" && payload.projectPath ? path3.resolve(payload.projectPath) : session.projectPath;
   const codexMode = normalizeCodexMode();
   return {
     status: "received",
@@ -23695,7 +23924,7 @@ function completeWaiter(waiter, payload) {
 }
 function waiterMatches(waiter, session, payload) {
   if (waiter.sessionId && waiter.sessionId !== session.id) return false;
-  if (waiter.projectPath && path2.resolve(waiter.projectPath) !== path2.resolve(payload.projectPath || session.projectPath)) return false;
+  if (waiter.projectPath && path3.resolve(waiter.projectPath) !== path3.resolve(payload.projectPath || session.projectPath)) return false;
   if (waiter.threadId && session.codexThreadId && waiter.threadId !== session.codexThreadId) return false;
   return true;
 }
@@ -23872,7 +24101,7 @@ async function startWorkflowRun(session, input, ticketId, widget) {
       codexTurn: run.codexTurn,
       agentTeam: run.agentTeam,
       markdown,
-      workflow: workflowSnapshot(workflow)
+      workflow: publicWorkflowSnapshot(workflow)
     };
   });
 }
@@ -23887,7 +24116,7 @@ function takeQueuedRun(sessionIdValue, projectPath, threadId = null) {
     if (!session) return null;
     if (projectPath) {
       const index2 = session.runQueue.findIndex(
-        (run) => queuedRunMatchesThread(run, threadId) && path2.resolve(run.projectPath || session.projectPath) === path2.resolve(projectPath)
+        (run) => queuedRunMatchesThread(run, threadId) && path3.resolve(run.projectPath || session.projectPath) === path3.resolve(projectPath)
       );
       return index2 >= 0 ? session.runQueue.splice(index2, 1)[0] : null;
     }
@@ -23899,7 +24128,7 @@ function takeQueuedRun(sessionIdValue, projectPath, threadId = null) {
     const index = session.runQueue.findIndex((run) => {
       if (!queuedRunMatchesThread(run, threadId)) return false;
       if (!resolvedProjectPath) return true;
-      return path2.resolve(run.projectPath || session.projectPath) === resolvedProjectPath;
+      return path3.resolve(run.projectPath || session.projectPath) === resolvedProjectPath;
     });
     if (index >= 0) return session.runQueue.splice(index, 1)[0];
   }
@@ -24064,16 +24293,16 @@ async function saveAttachments(projectPath, files) {
     const originalName = safeFileName(input.name);
     const mime = normalizedAttachmentMime(originalName, input.mime);
     const uniqueName = "".concat(Date.now(), "-").concat(crypto3.randomBytes(4).toString("hex"), "-").concat(originalName);
-    const storedPath = path2.join(assetsDir, uniqueName);
+    const storedPath = path3.join(assetsDir, uniqueName);
     let bytes;
     if (typeof input.dataBase64 === "string") {
       bytes = Buffer.from(input.dataBase64, "base64");
     } else if (typeof input.path === "string" && input.path.trim()) {
-      bytes = await fsp2.readFile(path2.resolve(input.path));
+      bytes = await fsp3.readFile(path3.resolve(input.path));
     } else {
       throw new HttpError(400, "attachment requires dataBase64 or path");
     }
-    await fsp2.writeFile(storedPath, bytes);
+    await fsp3.writeFile(storedPath, bytes);
     saved.push({
       id: crypto3.randomUUID(),
       kind: attachmentKind(originalName, mime),
@@ -24091,7 +24320,7 @@ async function saveAttachments(projectPath, files) {
 }
 function revealPath(targetPath) {
   if (typeof targetPath !== "string" || !targetPath.trim()) return;
-  const resolved = path2.resolve(targetPath);
+  const resolved = path3.resolve(targetPath);
   let command;
   let args;
   if (process.platform === "darwin") {
@@ -24102,7 +24331,7 @@ function revealPath(targetPath) {
     args = ["/select,", resolved];
   } else {
     command = "xdg-open";
-    args = [fs2.existsSync(resolved) && fs2.statSync(resolved).isDirectory() ? resolved : path2.dirname(resolved)];
+    args = [fs2.existsSync(resolved) && fs2.statSync(resolved).isDirectory() ? resolved : path3.dirname(resolved)];
   }
   const child = spawn(command, args, {
     detached: true,
@@ -24113,7 +24342,7 @@ function revealPath(targetPath) {
 }
 function openPath(targetPath) {
   if (typeof targetPath !== "string" || !targetPath.trim()) return;
-  const resolved = path2.resolve(targetPath);
+  const resolved = path3.resolve(targetPath);
   let command;
   let args;
   if (process.platform === "darwin") {
@@ -24170,13 +24399,13 @@ function escapeInlineStyle(source) {
 }
 function inlineCanvasightApp() {
   if (cachedInlineCanvasightApp) return cachedInlineCanvasightApp;
-  const indexPath = path2.join(distRoot, "index.html");
+  const indexPath = path3.join(distRoot, "index.html");
   const indexHtml = fs2.readFileSync(indexPath, "utf8");
   const scriptMatch = indexHtml.match(/<script[^>]+src="([^"]+)"[^>]*><\/script>/);
   const styleMatch = indexHtml.match(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"[^>]*>/);
   if (!scriptMatch) throw new Error("Could not find Canvasight app bundle in dist/index.html.");
-  const scriptPath = path2.join(distRoot, scriptMatch[1].replace(/^\//, ""));
-  const stylePath = styleMatch ? path2.join(distRoot, styleMatch[1].replace(/^\//, "")) : "";
+  const scriptPath = path3.join(distRoot, scriptMatch[1].replace(/^\//, ""));
+  const stylePath = styleMatch ? path3.join(distRoot, styleMatch[1].replace(/^\//, "")) : "";
   cachedInlineCanvasightApp = {
     script: fs2.readFileSync(scriptPath, "utf8"),
     style: stylePath ? fs2.readFileSync(stylePath, "utf8") : ""
@@ -24740,10 +24969,10 @@ async function applyWidgetCodexMode(session, payload) {
 function staticTarget(urlPath) {
   const decodedPath = decodeURIComponent(urlPath);
   const requested = decodedPath === "/" ? "/index.html" : decodedPath;
-  const normalized = path2.normalize(requested).replace(/^(\.\.[/\\])+/, "");
-  const target = path2.join(distRoot, normalized);
-  const resolved = path2.resolve(target);
-  if (!resolved.startsWith(path2.resolve(distRoot))) {
+  const normalized = path3.normalize(requested).replace(/^(\.\.[/\\])+/, "");
+  const target = path3.join(distRoot, normalized);
+  const resolved = path3.resolve(target);
+  if (!resolved.startsWith(path3.resolve(distRoot))) {
     throw new HttpError(403, "Forbidden");
   }
   return resolved;
@@ -24751,12 +24980,12 @@ function staticTarget(urlPath) {
 async function serveStatic(req, res, url2) {
   let target = staticTarget(url2.pathname);
   try {
-    const stat = await fsp2.stat(target);
-    if (stat.isDirectory()) target = path2.join(target, "index.html");
+    const stat = await fsp3.stat(target);
+    if (stat.isDirectory()) target = path3.join(target, "index.html");
   } catch {
-    const indexPath = path2.join(distRoot, "index.html");
+    const indexPath = path3.join(distRoot, "index.html");
     try {
-      await fsp2.access(indexPath);
+      await fsp3.access(indexPath);
       target = indexPath;
     } catch {
       sendText(res, 503, "Canvasight dist is not built. Run the plugin build before opening the UI.");
@@ -24764,7 +24993,7 @@ async function serveStatic(req, res, url2) {
     }
   }
   try {
-    const stat = await fsp2.stat(target);
+    const stat = await fsp3.stat(target);
     if (!stat.isFile()) {
       sendText(res, 404, "Not found");
       return;
@@ -24806,9 +25035,9 @@ function managedAssetResponseHeaders(assetPath, headers = {}) {
 }
 async function serveAsset(req, res, url2) {
   assertMethod(req, "GET");
-  const assetPath = path2.resolve(base64UrlDecode(url2.searchParams.get("path")));
+  const assetPath = path3.resolve(base64UrlDecode(url2.searchParams.get("path")));
   if (!isScatterAssetPath(assetPath) && !isTemplateAssetPath(assetPath)) throw new HttpError(403, "Forbidden");
-  const stat = await fsp2.stat(assetPath);
+  const stat = await fsp3.stat(assetPath);
   if (!stat.isFile()) throw new HttpError(404, "Asset not found");
   const range = parseSingleByteRange(req.headers.range, stat.size);
   if (range === false) {
@@ -25063,7 +25292,7 @@ async function handleSessionApi(req, res, url2) {
   if (action === "workflow") {
     const projectPath = session.projectPath;
     if (req.method === "GET") {
-      sendJson(res, 200, workflowSnapshot(await readWorkflow(workflowPath(projectPath))));
+      sendJson(res, 200, publicWorkflowSnapshot(await readWorkflow(workflowPath(projectPath))));
       return true;
     }
     assertMethod(req, "POST");
@@ -25087,19 +25316,19 @@ async function handleSessionApi(req, res, url2) {
     assertMethod(req, "POST");
     const body = await readJsonBody(req);
     const storedPath = typeof body?.storedPath === "string" ? body.storedPath.trim() : "";
-    if (!storedPath || !path2.isAbsolute(storedPath)) {
+    if (!storedPath || !path3.isAbsolute(storedPath)) {
       throw new HttpError(400, "Canvasight attachment preview requires an absolute storedPath.", "invalid_attachment_preview_path");
     }
-    const assetPath = path2.resolve(storedPath);
+    const assetPath = path3.resolve(storedPath);
     const projectPath = normalizeProjectPath(session.projectPath);
     const allowedRoots = [scatterAssetsDir(projectPath), canvasightTemplateAssetsDir()];
-    const stat = await fsp2.lstat(assetPath);
+    const stat = await fsp3.lstat(assetPath);
     if (!stat.isFile() || stat.isSymbolicLink()) {
       throw new HttpError(403, "Canvasight attachment preview requires a regular project asset.", "forbidden_attachment_preview_path");
     }
-    const realAssetPath = await fsp2.realpath(assetPath);
+    const realAssetPath = await fsp3.realpath(assetPath);
     const realAllowedRoots = await Promise.all(
-      allowedRoots.map((root) => fsp2.realpath(root).catch(() => null))
+      allowedRoots.map((root) => fsp3.realpath(root).catch(() => null))
     );
     if (!realAllowedRoots.some((root) => root && isPathInside(realAssetPath, root))) {
       throw new HttpError(403, "Canvasight attachment preview is outside the current project.", "forbidden_attachment_preview_path");
@@ -25111,7 +25340,7 @@ async function handleSessionApi(req, res, url2) {
     if (!mime.startsWith("image/")) {
       throw new HttpError(415, "Canvasight attachment preview requires an image.", "attachment_preview_not_image");
     }
-    const bytes = await fsp2.readFile(realAssetPath);
+    const bytes = await fsp3.readFile(realAssetPath);
     sendJson(res, 200, {
       dataBase64: bytes.toString("base64"),
       mime,
@@ -25969,7 +26198,7 @@ async function toolListCanvasightSkills(args) {
   );
 }
 async function toolStageCanvasightFeatureDraft(args) {
-  if (typeof args?.projectPath !== "string" || !path2.isAbsolute(args.projectPath)) {
+  if (typeof args?.projectPath !== "string" || !path3.isAbsolute(args.projectPath)) {
     throw new HttpError(400, "An absolute projectPath is required for a feature draft.", "workflow_project_required");
   }
   const threadId = optionalThreadId(args?.threadId) || optionalThreadId(process.env.CODEX_THREAD_ID);

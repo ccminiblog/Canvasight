@@ -7,7 +7,20 @@
   user-select: none;
 }
 
-.workflow-tree-canvas .react-flow__node-workflowCard { z-index: 2 !important; }
+.workflow-tree-canvas .react-flow__node-workflowCard,
+.workflow-tree-canvas .react-flow__node-workflowAsset { z-index: 2 !important; }
+
+.workflow-tree-canvas .react-flow__node-workflowGroup {
+  z-index: 0 !important;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  pointer-events: none !important;
+}
+
+.workflow-tree-canvas .react-flow__node-workflowGroup .group-node-header {
+  pointer-events: auto;
+}
 
 .workflow-native-meta {
   display: grid;
